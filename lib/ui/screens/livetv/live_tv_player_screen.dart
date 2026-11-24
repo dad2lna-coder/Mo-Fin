@@ -26,6 +26,7 @@ import '../../../direct_iptv/direct_iptv_client.dart';
 import '../../../direct_iptv/direct_iptv_playback.dart';
 import '../../../direct_iptv/direct_iptv_recordings.dart';
 import '../../../direct_iptv/feed_preference.dart';
+import '../../../direct_iptv/stack_feeds.dart';
 import '../../../direct_iptv/guide_tmdb.dart';
 import '../../../direct_iptv/models.dart';
 import '../../../direct_iptv/playlist_parse.dart';
@@ -251,6 +252,12 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
   /// lands so a newly enabled source shows up as a feed.
   DirectFeedIndex? _feedIndex;
   DirectFeedPreference? _feedPreference;
+  StackFeedClient? _stackClient;
+  String? _stackChannelId;
+  String? _stackSlug;
+  List<StackMemberFeed> _stackMembers = const [];
+  int _stackNonce = 0;
+  int _stackLoadToken = 0;
   final _feedSelect = LongPressSelectKeyHandler();
   bool _feedPickerOpen = false;
 
@@ -827,6 +834,7 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
     _feedUnhealthySince = null;
     final channel = _currentChannel;
     final token = ++_feedPlayToken;
+    _noteStackChannel(channel.id);
     unawaited(_prefs.set(UserPreferences.liveTvLastChannelId, channel.id));
     final feed = await _feedForPlayback(channel.id);
     if (!mounted || _isStopping || token != _feedPlayToken) return false;
@@ -883,7 +891,166 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
     return true;
   }
 
+  List<DirectChannelFeed> _stackChannelFeeds(String channelId) {
+    if (_stackChannelId != channelId ||
+        _stackSlug == null ||
+        _stackMembers.length < 2) {
+      return const [];
+    }
+    final station = _directCatalog?.channelById(channelId);
+    final source = station == null
+        ? null
+        : _directCatalog?.sourceById(station.sourceId);
+    if (station == null || source == null) return const [];
+    final slug = _stackSlug!;
+    final url = _stackNonce <= 0
+        ? station.streamUrl
+        : bustStackStreamUrl(station.streamUrl, nonce: _stackNonce);
+    return [
+      for (final member in _stackMembers)
+        DirectChannelFeed(
+          groupId: 'stack:$slug',
+          channel: DirectChannel(
+            id: member.memberId,
+            sourceId: station.sourceId,
+            name: member.name.isEmpty ? member.provider : member.name,
+            streamUrl: url,
+            number: station.number,
+            tvgId: station.tvgId,
+            logoUrl: station.logoUrl,
+            group: station.group,
+            subtitles: station.subtitles,
+            resolution: station.resolution,
+            mofinWorking: station.mofinWorking,
+            mofinChecked: station.mofinChecked,
+            stackSize: station.stackSize,
+            stackMembers: station.stackMembers,
+            mofinRecUrl: station.mofinRecUrl,
+          ),
+          source: source.copyWith(name: stackFeedLabel(member)),
+        ),
+    ];
+  }
+
+  void _noteStackChannel(String channelId) {
+    final slug = directStackSlug(
+      _directCatalog?.channelById(channelId)?.streamUrl,
+    );
+    if (slug == null) {
+      if (_stackChannelId != null) _resetStack();
+      return;
+    }
+    if (_stackChannelId == channelId &&
+        _stackSlug == slug &&
+        _stackMembers.isNotEmpty) {
+      return;
+    }
+    final token = ++_stackLoadToken;
+    _stackChannelId = channelId;
+    _stackSlug = slug;
+    _stackMembers = const [];
+    _stackNonce = 0;
+    unawaited(_loadStackMembers(channelId, slug, token));
+  }
+
+  void _resetStack() {
+    _stackLoadToken++;
+    _stackChannelId = null;
+    _stackSlug = null;
+    _stackMembers = const [];
+    _stackNonce = 0;
+  }
+
+  StackFeedClient? _stackApi() {
+    final existing = _stackClient;
+    if (existing != null) return existing;
+    try {
+      final headers = recordingSessionHeaders(_client);
+      final base = _client.baseUrl;
+      if (headers.isEmpty || base.isEmpty) return null;
+      final created = StackFeedClient(
+        transport: HttpDirectIptvTransport(),
+        baseUrl: base,
+        headers: headers,
+      );
+      _stackClient = created;
+      return created;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _loadStackMembers(
+    String channelId,
+    String slug,
+    int token,
+  ) async {
+    final client = _stackApi();
+    if (client == null) return;
+    final members = await client.feeds(slug);
+    if (!mounted || token != _stackLoadToken || members == null) return;
+    if (members.length < 2) return;
+    final primary = primaryStackMember(members);
+    setState(() {
+      if (_stackChannelId != channelId || _stackSlug != slug) return;
+      _stackMembers = members;
+      if (_currentChannel.id == channelId && primary != null) {
+        final active = _activeFeedChannelId;
+        final known = members.any((member) => member.memberId == active);
+        if (!known) _activeFeedChannelId = primary.memberId;
+      }
+    });
+  }
+
+  void _markStackPrimary(String memberId) {
+    _stackMembers = [
+      for (final member in _stackMembers)
+        member.copyWith(isPrimary: member.memberId == memberId),
+    ];
+  }
+
+  Future<void> _chooseStackFeed(
+    DirectChannelFeed next,
+    String lineupId,
+  ) async {
+    final slug = _stackSlug;
+    final client = _stackApi();
+    final station = _directCatalog?.channelById(lineupId);
+    if (slug == null || client == null || station == null) {
+      _mofinToast('Feed not switched');
+      return;
+    }
+    _feedStallTimer?.cancel();
+    _feedHopUsed = false;
+    final nonce = _stackNonce + 1;
+    final plan = await commitStackPrimary(
+      client: client,
+      slug: slug,
+      memberId: next.channelId,
+      stackUrl: station.streamUrl,
+      nonce: nonce,
+    );
+    if (!mounted || _isStopping || _currentChannel.id != lineupId) return;
+    if (!plan.saved) {
+      _mofinToast('Feed not switched');
+      return;
+    }
+    _stackNonce = nonce;
+    _markStackPrimary(next.channelId);
+    _sessionFeedByGroup[next.groupId] = next.channelId;
+    final provider = _stackMembers
+        .where((member) => member.memberId == next.channelId)
+        .map(stackProviderName)
+        .firstOrNull;
+    _mofinToast(provider ?? 'Feed');
+    await _playCurrentChannel();
+  }
+
   List<DirectChannelFeed> _feedsFor(String channelId) {
+    if (directStackSlug(_directCatalog?.channelById(channelId)?.streamUrl) !=
+        null) {
+      return _stackChannelFeeds(channelId);
+    }
     final catalog = _directCatalog;
     if (catalog == null || catalog.channelById(channelId) == null) {
       return const [];
@@ -927,6 +1094,25 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
   /// Saved feed for this station, unless this viewing already had to leave
   /// it. The opened row is used when nothing is saved or the save is gone.
   Future<DirectChannelFeed?> _feedForPlayback(String lineupId) async {
+    if (directStackSlug(_directCatalog?.channelById(lineupId)?.streamUrl) !=
+        null) {
+      final feeds = _stackChannelFeeds(lineupId);
+      if (feeds.length < 2) return null;
+      final session = _sessionFeedByGroup[feeds.first.groupId];
+      final saved = savedFeedChannelId(saved: session, feeds: feeds);
+      if (saved != null) {
+        for (final feed in feeds) {
+          if (feed.channelId == saved) return feed;
+        }
+      }
+      final primary = primaryStackMember(_stackMembers);
+      if (primary != null) {
+        for (final feed in feeds) {
+          if (feed.channelId == primary.memberId) return feed;
+        }
+      }
+      return feeds.first;
+    }
     final feeds = _feedsFor(lineupId);
     if (feeds.length < 2) return null;
     final prefs = _feedPrefs();
@@ -980,6 +1166,10 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
     if (next.channelId == (_activeFeedChannelId ?? lineupId)) return;
     _isSwitching = true;
     try {
+      if (next.groupId.startsWith('stack:')) {
+        await _chooseStackFeed(next, lineupId);
+        return;
+      }
       _feedStallTimer?.cancel();
       _feedHopUsed = false;
       _sessionFeedByGroup.remove(next.groupId);

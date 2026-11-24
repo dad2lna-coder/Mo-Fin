@@ -22,6 +22,7 @@ All notable changes to MoFin will be documented in this file.
 - Documented resolution badge display (`2160p`, `1440p`, `1080p`, `720p`, `480p`, `SD`) and automatic stream height reporting.
 - Documented 🖕 channel removal/disabling and key authorization methods (`X-Mofin-Key`, `?key=`, `Authorization: Bearer`).
 - Documented channel stacks failover mechanism, stack playlists (`s/stack-<slug>.m3u8`), and HTTP response header `X-Mofin-Member`.
+- A stack playlist switches feeds through Moonbase `Stacks/{slug}/Feeds` and `PUT Stacks/{slug}/Primary`, then reloads that stack. Other stations still group across sources on the device.
 - Documented recording behavior where posts send `tvg_id` to server with `x-mofin-rec-url` acting as a hint.
 
 #### Streaming Tab

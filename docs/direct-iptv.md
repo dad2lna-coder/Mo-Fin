@@ -28,7 +28,8 @@ While watching a channel in the live player, users can report channel status bac
 - Stacks can also be fetched as stack playlists (`s/stack-<slug>.m3u8`).
 - When streaming a stack, the channel server sends the HTTP header `X-Mofin-Member: <member-tvg-id>`, and the app reads it to identify which member channel is serving the stream.
 - The same station on more than one enabled source is one group. In the player, **Switch feed (n)** in the controls cycles those sources. On a TV remote, Left and Right do the same while the channel strip is closed and no control is focused, and holding OK does too. A short OK still pauses. Up opens the channel strip, and Left and Right change the channel there. The Menu key lists every feed with the current one checked. A short toast shows the source name. The player already running is reused; the previous stream is released first.
-- The choice is saved for that station (the group id) and used the next time the channel opens. It syncs for the signed-in Jellyfin user through Moonbase (`PUT /Moonfin/LiveTv/Direct/Feeds`) when that route answers, and stays on the device when it does not.
+- A channel whose stream is `/mofin/free/s/stack-<slug>.m3u8` is one stack, not one feed per provider. The player asks Moonbase `GET /Moonfin/LiveTv/Direct/Stacks/{slug}/Feeds` and lists those members by provider, with the primary checked. Choosing one calls `PUT /Moonfin/LiveTv/Direct/Stacks/{slug}/Primary` and reloads the stack playlist so the new primary plays. A failed save shows an error and leaves the current stream up.
+- For a station that is not a stack, the choice is saved on the device for that group and used the next time the channel opens. Cross-source grouping is unchanged.
 - If the saved feed fails, or does not start within about 8 seconds, the player tries the next feed for that viewing only and does not replace the saved choice.
 
 ### Recording
