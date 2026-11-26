@@ -12,6 +12,13 @@ enum DevicePerformanceTier { standard, reduced }
 /// its RAM to carveouts before it lands here by mistake.
 const lowMemoryCeilingBytes = 1181116006;
 
+/// Installed RAM of 2 GB or less, from what the kernel reports.
+///
+/// `totalMem` is never more than the soldered RAM. A 1.5 GB Fire TV reports
+/// about 1.3 GiB and a 2 GB box about 1.75 GiB, both on this side of the
+/// line. A 3 GB device reports about 2.8 GiB and stays above it.
+const twoGigabyteRamBytes = 2 * 1024 * 1024 * 1024;
+
 /// Whether a memory probe positively says this device is short on RAM.
 ///
 /// Everything that is not a clear yes reads as no. A probe that never ran, that
@@ -26,6 +33,25 @@ bool deviceMemoryLooksLow(Map<String, dynamic> memory) {
   final bytes = totalMem.toInt();
   return bytes > 0 && bytes < lowMemoryCeilingBytes;
 }
+
+/// 2 GB of RAM or less, including the 1.5 GB Fire TV. An empty or nonsense
+/// probe reads as no, so a device that has not answered yet is not capped.
+bool deviceMemoryAtMost2Gb(Map<String, dynamic> memory) {
+  if (memory['lowRam'] == true) return true;
+
+  final totalMem = memory['totalMem'];
+  if (totalMem is! num) return false;
+  final bytes = totalMem.toInt();
+  return bytes > 0 && bytes <= twoGigabyteRamBytes;
+}
+
+/// Muted picture in the guide. Off when the user turns it off, and off at
+/// 2 GB or less: that Fire TV dies in mpv if a preview player is created
+/// while the guide is moving. Those devices show a still instead.
+bool guidePreviewVideoAllowed({
+  required bool userEnabled,
+  required Map<String, dynamic> memory,
+}) => userEnabled && !deviceMemoryAtMost2Gb(memory);
 
 DevicePerformanceTier resolveDevicePerformanceTierFor(
   DevicePerformanceMode mode,

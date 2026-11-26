@@ -60,6 +60,13 @@ check(b"sub-title" not in kept and b'xmltv_ns">1.2.' in kept and b"onscreen" not
       "existing episode-num is not duplicated, empty remainder dropped: %s" % kept)
 plain = F.slim_inner(b"<title>Show</title><sub-title>S1E17 - Pilot</sub-title>")
 check(b"<sub-title>Pilot</sub-title>" in plain and b"S1E17</episode-num>" in plain, "S1E17 prefix: %s" % plain)
+racer = F.slim_inner(
+    b"<title>Speed Racer</title>"
+    b"<sub-title>Speed Racer: S1 E17 - The Fire Race</sub-title>")
+check(b"<sub-title>The Fire Race</sub-title>" in racer
+      and b"S1 E17" not in racer
+      and b'<episode-num system="onscreen">S1E17</episode-num>' in racer,
+      "episode code after the show title: %s" % racer)
 
 # --- last-known-good ----------------------------------------------------------
 check(F.guide_refresh_ok(0, 0) and F.guide_refresh_ok(0, 4), "empty copy accepts a refresh")

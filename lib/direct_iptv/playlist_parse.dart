@@ -127,8 +127,12 @@ class ParsedM3uChannel {
 /// which Dispatcharr copies from `tvg-id`. [now] null keeps every programme.
 /// A windowed read goes through [XmltvScan] so a large guide is not kept
 /// as one string.
-List<ParsedXmltvProgramme> parseXmltv(String body, {DateTime? now}) {
-  final scan = XmltvScan(now: now);
+List<ParsedXmltvProgramme> parseXmltv(
+  String body, {
+  DateTime? now,
+  bool lowRam = false,
+}) {
+  final scan = XmltvScan(now: now, lowRam: lowRam);
   const size = 4096;
   for (var i = 0; i < body.length; i += size) {
     final end = i + size < body.length ? i + size : body.length;
@@ -187,6 +191,16 @@ class ParsedXmltvChannel {
 /// so the longer window still fits a 32-bit Fire TV.
 const xmltvWindowPast = Duration(hours: 2);
 const xmltvWindowFuture = Duration(hours: 12);
+
+/// 1.5 GB and 2 GB devices keep six hours forward instead of twelve, and
+/// at most this many programmes per channel. A 5-minute slot would
+/// otherwise multiply the list until the box runs out of RAM.
+const xmltvWindowFutureLowRam = Duration(hours: 6);
+const xmltvLowRamProgrammeCap = 32;
+
+Duration xmltvFutureWindow({required bool lowRam}) =>
+    lowRam ? xmltvWindowFutureLowRam : xmltvWindowFuture;
+
 const xmltvOverviewMax = 320;
 
 /// Incremental XMLTV reader. Complete `<channel>` and `<programme>` elements
@@ -194,10 +208,19 @@ const xmltvOverviewMax = 320;
 /// grow without bound. [now] null keeps every programme; a value keeps those
 /// that overlap the window around it.
 class XmltvScan {
-  XmltvScan({this.now, this.maxElementBytes = 2 * 1024 * 1024});
+  XmltvScan({
+    this.now,
+    this.maxElementBytes = 2 * 1024 * 1024,
+    bool lowRam = false,
+  }) : past = xmltvWindowPast,
+       future = xmltvFutureWindow(lowRam: lowRam),
+       perChannelCap = lowRam ? xmltvLowRamProgrammeCap : null;
 
   final DateTime? now;
   final int maxElementBytes;
+  final Duration past;
+  final Duration future;
+  final int? perChannelCap;
   final channels = <ParsedXmltvChannel>[];
   final programmes = <ParsedXmltvProgramme>[];
 
@@ -238,6 +261,13 @@ class XmltvScan {
   void close() {
     _pending.clear();
     _skip.clear();
+    final cap = perChannelCap;
+    if (cap == null || cap < 1 || programmes.length <= cap) return;
+    final trimmed = capXmltvProgrammes(programmes, cap, now: now);
+    if (trimmed.length == programmes.length) return;
+    programmes
+      ..clear()
+      ..addAll(trimmed);
   }
 
   static final _elementOpen = RegExp(
@@ -341,10 +371,115 @@ class XmltvScan {
   bool _inWindow(DateTime start, DateTime end) {
     final moment = now;
     if (moment == null) return true;
-    final from = moment.subtract(xmltvWindowPast);
-    final to = moment.add(xmltvWindowFuture);
+    final from = moment.subtract(past);
+    final to = moment.add(future);
     return end.isAfter(from) && start.isBefore(to);
   }
+}
+
+/// Keeps the programmes closest to [now] when one channel has more than
+/// [cap] inside the window. A normal half-hour grid is under the cap.
+List<ParsedXmltvProgramme> capXmltvProgrammes(
+  List<ParsedXmltvProgramme> programmes,
+  int cap, {
+  DateTime? now,
+}) {
+  if (cap < 1) return programmes;
+  final grouped = <String, List<ParsedXmltvProgramme>>{};
+  for (final programme in programmes) {
+    (grouped[programme.channelId] ??= []).add(programme);
+  }
+  var over = false;
+  for (final list in grouped.values) {
+    if (list.length > cap) {
+      over = true;
+      break;
+    }
+  }
+  if (!over) return programmes;
+  final kept = <ParsedXmltvProgramme>[];
+  for (final list in grouped.values) {
+    if (list.length <= cap) {
+      kept.addAll(list);
+      continue;
+    }
+    final ranked = List<ParsedXmltvProgramme>.of(list)
+      ..sort((a, b) {
+        final byDistance = _programmeDistance(a, now).compareTo(
+          _programmeDistance(b, now),
+        );
+        if (byDistance != 0) return byDistance;
+        return a.start.compareTo(b.start);
+      });
+    final chosen = ranked.take(cap).toList()
+      ..sort((a, b) => a.start.compareTo(b.start));
+    kept.addAll(chosen);
+  }
+  return kept;
+}
+
+int _programmeDistance(ParsedXmltvProgramme programme, DateTime? now) {
+  final moment = now;
+  if (moment == null) return 0;
+  if (!moment.isBefore(programme.start) && moment.isBefore(programme.end)) {
+    return 0;
+  }
+  if (!programme.end.isAfter(moment)) {
+    return moment.difference(programme.end).inSeconds;
+  }
+  return programme.start.difference(moment).inSeconds;
+}
+
+/// Drops programmes outside the short low-RAM window and applies
+/// [xmltvLowRamProgrammeCap], keeping the ones closest to [now]. Returns
+/// [programs] unchanged when nothing was removed.
+List<DirectProgram> trimGuidePrograms(
+  List<DirectProgram> programs, {
+  required DateTime now,
+}) {
+  final from = now.subtract(xmltvWindowPast);
+  final to = now.add(xmltvWindowFutureLowRam);
+  final grouped = <String, List<DirectProgram>>{};
+  var outside = 0;
+  for (final program in programs) {
+    if (!program.end.isAfter(from) || !program.start.isBefore(to)) {
+      outside++;
+      continue;
+    }
+    (grouped[program.channelKey] ??= []).add(program);
+  }
+  var over = false;
+  for (final list in grouped.values) {
+    if (list.length > xmltvLowRamProgrammeCap) {
+      over = true;
+      break;
+    }
+  }
+  if (outside == 0 && !over) return programs;
+  final kept = <DirectProgram>[];
+  for (final list in grouped.values) {
+    if (list.length <= xmltvLowRamProgrammeCap) {
+      kept.addAll(list);
+      continue;
+    }
+    final ranked = List<DirectProgram>.of(list)
+      ..sort((a, b) {
+        final byDistance = _directDistance(a, now).compareTo(
+          _directDistance(b, now),
+        );
+        if (byDistance != 0) return byDistance;
+        return a.start.compareTo(b.start);
+      });
+    kept.addAll(ranked.take(xmltvLowRamProgrammeCap));
+  }
+  kept.sort((a, b) => a.start.compareTo(b.start));
+  return kept;
+}
+
+int _directDistance(DirectProgram program, DateTime now) {
+  if (!now.isBefore(program.start) && now.isBefore(program.end)) return 0;
+  if (!program.end.isAfter(now)) return now.difference(program.end).inSeconds;
+  return program.start.difference(now).inSeconds;
 }
 
 /// `https://jmp2.uk/plu-<id>.m3u8`. A channel id that already starts with
@@ -519,11 +654,12 @@ DirectIptvSnapshot assembleSnapshot({
   List<ParsedXmltvChannel>? xmlChannels,
   required DateTime fetchedAt,
   DateTime? now,
+  bool lowRam = false,
 }) {
   final parsedProgrammes = programmes ??
       (epg == null || epg.trim().isEmpty
           ? const <ParsedXmltvProgramme>[]
-          : parseXmltv(epg, now: now));
+          : parseXmltv(epg, now: now, lowRam: lowRam));
   if (source.kind == DirectIptvKind.pluto) {
     var guideChannels = xmlChannels;
     var guideProgrammes = parsedProgrammes;
@@ -531,7 +667,7 @@ DirectIptvSnapshot assembleSnapshot({
         epg != null &&
         epg.trim().isNotEmpty &&
         programmes == null) {
-      final scan = XmltvScan(now: now);
+      final scan = XmltvScan(now: now, lowRam: lowRam);
       scan.add(epg);
       scan.close();
       guideChannels = scan.channels;
@@ -700,7 +836,8 @@ DirectIptvSnapshot _snapshotFromXmlChannels({
 
 /// Arguments are plain maps and strings so a caller can run this inside an
 /// isolate. [now] is ISO-8601. When it is set, programmes outside the short
-/// guide window are dropped before the snapshot is built.
+/// guide window are dropped before the snapshot is built. [lowRam] shortens
+/// that window for a 2 GB device.
 DirectIptvSnapshot assembleSnapshotIsolate(Map<String, dynamic> args) {
   final nowRaw = args['now'];
   return assembleSnapshot(
@@ -711,6 +848,7 @@ DirectIptvSnapshot assembleSnapshotIsolate(Map<String, dynamic> args) {
     epg: args['epg'] as String?,
     fetchedAt: DateTime.parse(args['fetchedAt'] as String),
     now: nowRaw is String && nowRaw.isNotEmpty ? DateTime.parse(nowRaw) : null,
+    lowRam: args['lowRam'] == true,
   );
 }
 

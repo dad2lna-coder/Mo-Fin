@@ -334,7 +334,8 @@ KEEP_CHILDREN = {b"title", b"sub-title", b"desc", b"category", b"episode-num", b
                  b"live", b"new", b"premiere", b"previously-shown"}
 DROP_EPISODE = re.compile(rb'system\s*=\s*"(?:pluto|original-air-date)"')
 GAP_RE = re.compile(rb">\s+<")
-# "S1 E17 - ", "S01E17:", "s1 e17 – " at the start of a sub-title.
+# "S1 E17 - ", "S01E17:", "s1 e17 – " at the start of a sub-title, or after
+# the show title ("Speed Racer: S1 E17 - The Fire Race").
 EP_PREFIX = re.compile(r"(?i)^\s*S\s*(\d+)\s*E\s*(\d+)\s*[-:\u2013\u2014]\s*")
 DATE_OK = re.compile(r"^(?:\d{4}|\d{8})$")
 JUNK_DATES = {"00010101", "19700101"}
@@ -374,6 +375,24 @@ def xml_text(body):
     return re.sub(r"\s+", " ", html.unescape(raw)).strip()
 
 
+def peel_episode_prefix(text, title):
+    """(season, episode, remainder) when a sub-title starts with an episode
+    code, including when the show title comes first. None otherwise."""
+    pref = EP_PREFIX.match(text)
+    if pref:
+        return int(pref.group(1)), int(pref.group(2)), text[pref.end():].strip()
+    if not title:
+        return None
+    pref = re.match(
+        r"(?i)^" + re.escape(title) + r"\s*[:\-\u2013\u2014]\s*"
+        r"S\s*(\d+)\s*E\s*(\d+)\s*[-:\u2013\u2014]\s*(.*)$",
+        text.strip(),
+    )
+    if not pref:
+        return None
+    return int(pref.group(1)), int(pref.group(2)), pref.group(3).strip()
+
+
 def slim_inner(inner):
     matches = list(CHILD_RE.finditer(inner))
     title = ""
@@ -402,11 +421,11 @@ def slim_inner(inner):
             text = xml_text(m.group(4))
             if not text or text.casefold() == title.casefold():
                 continue
-            pref = EP_PREFIX.match(text)
-            if pref:
+            peeled = peel_episode_prefix(text, title)
+            if peeled:
+                season, episode, text = peeled
                 if added_ep is None and not has_episode:
-                    added_ep = (int(pref.group(1)), int(pref.group(2)))
-                text = text[pref.end():].strip()
+                    added_ep = (season, episode)
                 if not text or text.casefold() == title.casefold():
                     continue
                 attrs = m.group(2) or b""

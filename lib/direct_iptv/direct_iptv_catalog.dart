@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../util/device_performance.dart';
+import '../util/platform_detection.dart';
 import 'direct_iptv_client.dart';
 import 'models.dart';
 import 'mofin_report.dart';
@@ -101,7 +103,7 @@ class DirectIptvCatalog extends ChangeNotifier {
     }
     for (final source in _sources) {
       final snapshot = await _store.read(source.id);
-      if (snapshot != null) _remember(snapshot);
+      if (snapshot != null) _remember(_fitMemory(snapshot));
     }
     _loaded = true;
     notifyListeners();
@@ -173,7 +175,7 @@ class DirectIptvCatalog extends ChangeNotifier {
     _errors.remove(sourceId);
     notifyListeners();
     try {
-      final built = await _fetch(source);
+      final built = _fitMemory(await _fetch(source));
       if (_generation[sourceId] != generation) return null;
       _refusedUntil.remove(sourceId);
       _remember(built);
@@ -263,6 +265,7 @@ class DirectIptvCatalog extends ChangeNotifier {
       'epg': guide,
       'fetchedAt': fetchedAt.toIso8601String(),
       'now': DateTime.now().toUtc().toIso8601String(),
+      'lowRam': deviceMemoryAtMost2Gb(PlatformDetection.deviceMemory),
     });
   }
 
@@ -340,6 +343,20 @@ class DirectIptvCatalog extends ChangeNotifier {
         ? 'The $document asked us to slow down (429). Refresh is paused.'
         : 'The $document refused the request (403). Refresh is paused.';
     throw DirectIptvRejected(statusCode, reason);
+  }
+
+  DirectIptvSnapshot _fitMemory(DirectIptvSnapshot snapshot) {
+    if (!deviceMemoryAtMost2Gb(PlatformDetection.deviceMemory)) {
+      return snapshot;
+    }
+    final programs = trimGuidePrograms(snapshot.programs, now: DateTime.now());
+    if (identical(programs, snapshot.programs)) return snapshot;
+    return DirectIptvSnapshot(
+      sourceId: snapshot.sourceId,
+      fetchedAt: snapshot.fetchedAt,
+      channels: snapshot.channels,
+      programs: programs,
+    );
   }
 
   void _remember(DirectIptvSnapshot snapshot) {

@@ -19,8 +19,10 @@ import '../../../direct_iptv/jellyfin_lineup.dart';
 import '../../../direct_iptv/models.dart';
 import '../../../direct_iptv/playlist_parse.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../util/device_performance.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/key_event_utils.dart';
+import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import 'direct_guide_layout.dart';
 import 'direct_guide_source.dart';
@@ -68,11 +70,16 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   DateTime _now = DateTime.now();
   Timer? _clock;
   Timer? _previewDebounce;
+  Timer? _scrollIdle;
   String? _previewUrl;
   String? _previewChannelId;
   Map<String, String> _previewHeaders = const {};
   bool _suspendPreview = false;
   bool _background = false;
+  bool _scrollingFast = false;
+  bool _readyToPop = false;
+  DateTime? _lastFocusAt;
+  double? _lastScrollPixels;
   bool _didAutoFocus = false;
   double _rowExtent = 68;
   List<DirectProgram>? _indexedFrom;
@@ -91,6 +98,11 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   bool get _guidePreviewEnabled =>
       _prefs?.get(UserPreferences.guidePreviewVideo) ?? true;
 
+  bool get _videoPreviewAllowed => guidePreviewVideoAllowed(
+    userEnabled: _guidePreviewEnabled,
+    memory: PlatformDetection.deviceMemory,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -98,7 +110,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     _catalog.addListener(_onCatalog);
     if (GetIt.instance.isRegistered<UserPreferences>()) {
       _prefs = GetIt.instance<UserPreferences>();
-      _prefs!.addListener(_schedulePreview);
+      _prefs!.addListener(_onPrefsChanged);
     }
     WidgetsBinding.instance.addObserver(this);
     _rowsScroll.addListener(_onRowsScroll);
@@ -121,9 +133,10 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   void dispose() {
     _clock?.cancel();
     _previewDebounce?.cancel();
+    _scrollIdle?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _rowsScroll.removeListener(_onRowsScroll);
-    _prefs?.removeListener(_schedulePreview);
+    _prefs?.removeListener(_onPrefsChanged);
     _catalog.removeListener(_onCatalog);
     _rowsScroll.dispose();
     _searchNode.dispose();
@@ -398,7 +411,9 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     if (hidden) {
       _background = true;
       _clock?.cancel();
-      _clearPreview();
+      _previewDebounce?.cancel();
+      _scrollIdle?.cancel();
+      _setPreviewStream(url: null);
       return;
     }
     if (state == AppLifecycleState.resumed && _background) {
@@ -408,41 +423,90 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     }
   }
 
-  void _onRowsScroll() {
-    if (_background || _suspendPreview) return;
-    _clearPreview();
+  void _onPrefsChanged() {
+    if (!mounted) return;
+    setState(() {});
     _schedulePreview();
   }
 
-  void _clearPreview() {
-    _previewDebounce?.cancel();
-    _previewChannelId = null;
-    if (_previewUrl == null) return;
-    if (!mounted) {
-      _previewUrl = null;
-      _previewHeaders = const {};
-      return;
+  void _onRowsScroll() {
+    if (_background || _suspendPreview || !_videoPreviewAllowed) return;
+    if (!_rowsScroll.hasClients) return;
+    final pixels = _rowsScroll.position.pixels;
+    final previous = _lastScrollPixels;
+    _lastScrollPixels = pixels;
+    final delta = previous == null ? 0.0 : (pixels - previous).abs();
+    if (delta > _rowExtent) {
+      _scrollingFast = true;
+      _previewDebounce?.cancel();
+      _setPreviewStream(url: null);
     }
-    setState(() {
-      _previewUrl = null;
-      _previewHeaders = const {};
+    _scrollIdle?.cancel();
+    _scrollIdle = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
+      final wasFast = _scrollingFast;
+      _scrollingFast = false;
+      if (wasFast) _schedulePreview();
     });
   }
 
-  void _schedulePreview() {
-    final channel = _channelAt(_channels, _cursor.row);
-    final id = channel?.id;
-    _previewDebounce?.cancel();
-    if (_background ||
-        _suspendPreview ||
-        !_guidePreviewEnabled ||
-        id == null) {
-      _clearPreview();
+  void _setPreviewStream({
+    required String? url,
+    Map<String, String> headers = const {},
+    String? channelId,
+  }) {
+    if (_previewUrl == url &&
+        _previewChannelId == channelId &&
+        _sameHeaders(_previewHeaders, headers)) {
       return;
     }
-    if (_previewChannelId != id) _clearPreview();
-    _previewDebounce = Timer(const Duration(milliseconds: 600), () {
-      if (!mounted || _background || _suspendPreview || !_guidePreviewEnabled) {
+    if (!mounted) {
+      _previewUrl = url;
+      _previewHeaders = headers;
+      _previewChannelId = channelId;
+      return;
+    }
+    setState(() {
+      _previewUrl = url;
+      _previewHeaders = headers;
+      _previewChannelId = channelId;
+    });
+  }
+
+  bool _sameHeaders(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
+
+  void _schedulePreview() {
+    _previewDebounce?.cancel();
+    if (_background || _suspendPreview || !_videoPreviewAllowed) {
+      _setPreviewStream(url: null);
+      return;
+    }
+    if (_scrollingFast) return;
+    final channel = _channelAt(_channels, _cursor.row);
+    final id = channel?.id;
+    if (id == null) {
+      _setPreviewStream(url: null);
+      return;
+    }
+    final now = DateTime.now();
+    final previousFocus = _lastFocusAt;
+    _lastFocusAt = now;
+    final rapid =
+        previousFocus != null &&
+        now.difference(previousFocus) < const Duration(milliseconds: 700);
+    if (rapid) _setPreviewStream(url: null);
+    _previewDebounce = Timer(const Duration(milliseconds: 1200), () {
+      if (!mounted ||
+          _background ||
+          _suspendPreview ||
+          _scrollingFast ||
+          !_videoPreviewAllowed) {
         return;
       }
       final route = ModalRoute.of(context);
@@ -459,20 +523,31 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
               credentialHost: Uri.tryParse(source.baseUrl.trim())?.host,
             );
       if (url.isEmpty || current.sourceId == jellyfinLiveSourceId) {
-        _clearPreview();
+        _setPreviewStream(url: null);
         return;
       }
-      if (url == _previewUrl && _previewChannelId == id) return;
-      setState(() {
-        _previewUrl = url;
-        _previewHeaders = headers;
-        _previewChannelId = id;
-      });
+      _setPreviewStream(url: url, headers: headers, channelId: id);
+    });
+  }
+
+  Future<void> _leaveGuide() async {
+    if (_readyToPop) return;
+    _previewDebounce?.cancel();
+    _scrollIdle?.cancel();
+    await DirectIptvPreviewPlayer.releaseActive();
+    await GuidePreviewHandoff.released;
+    if (!mounted) return;
+    setState(() => _readyToPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent == false) return;
+      Navigator.of(context).pop();
     });
   }
 
   Future<void> _suspendAndRun(Future<void> Function() action) async {
     _previewDebounce?.cancel();
+    _scrollIdle?.cancel();
     if (mounted) {
       setState(() {
         _suspendPreview = true;
@@ -481,8 +556,8 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
       });
       await WidgetsBinding.instance.endOfFrame;
     }
-    if (!mounted) return;
     await DirectIptvPreviewPlayer.releaseActive();
+    await GuidePreviewHandoff.released;
     if (!mounted) return;
     try {
       await action();
@@ -515,7 +590,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   }
 
   Future<void> _play(DirectChannel channel) {
-    if (_guidePreviewEnabled &&
+    if (_videoPreviewAllowed &&
         channel.streamUrl.isNotEmpty &&
         _previewUrl != null &&
         _previewUrl == channel.streamUrl) {
@@ -836,7 +911,13 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
       });
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: _readyToPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        unawaited(_leaveGuide());
+      },
+      child: Scaffold(
       backgroundColor: _navy,
       body: SafeArea(
         child: Row(
@@ -905,6 +986,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
           ],
         ),
       ),
+    ),
     );
   }
 
@@ -1089,9 +1171,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     required DirectChannel? channel,
     required DirectProgram? program,
   }) {
-    final previewOn =
-        !_suspendPreview && _previewUrl != null && _previewUrl!.isNotEmpty;
-    final programImage = program?.imageUrl;
+    final programImage = program?.imageUrl?.trim();
     final preview = ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: SizedBox(
@@ -1101,9 +1181,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
           fit: StackFit.expand,
           children: [
             const ColoredBox(color: Colors.black),
-            if (!previewOn &&
-                programImage != null &&
-                programImage.isNotEmpty)
+            if (programImage != null && programImage.isNotEmpty)
               GuideProgramArt(
                 url: programImage,
                 width: compact ? 400 : 300,
@@ -1115,11 +1193,18 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
               )
             else
               Center(child: _Logo(url: channel?.logoUrl, width: 72, height: 48)),
-            if (previewOn)
+            if (_videoPreviewAllowed)
               ExcludeFocus(
                 child: IgnorePointer(
                   child: DirectIptvPreviewPlayer(
-                    streamUrl: _previewUrl,
+                    key: const ValueKey('direct-guide-preview'),
+                    streamUrl:
+                        !_suspendPreview &&
+                            !_background &&
+                            _previewUrl != null &&
+                            _previewUrl!.isNotEmpty
+                        ? _previewUrl
+                        : null,
                     headers: _previewHeaders,
                   ),
                 ),

@@ -320,6 +320,65 @@ index.m3u8
     );
   });
 
+  test('low ram keeps 2h back and 6h forward, then caps a dense channel', () {
+    final now = DateTime.utc(2026, 10, 22, 12);
+    String stamp(DateTime time) =>
+        '${time.year}${time.month.toString().padLeft(2, '0')}'
+        '${time.day.toString().padLeft(2, '0')}'
+        '${time.hour.toString().padLeft(2, '0')}'
+        '${time.minute.toString().padLeft(2, '0')}00 +0000';
+    final buffer = StringBuffer(
+      '<tv><channel id="c"><display-name>C</display-name></channel>',
+    );
+    for (var minutes = -180; minutes <= 8 * 60; minutes += 5) {
+      final start = now.add(Duration(minutes: minutes));
+      buffer.write(
+        '<programme channel="c" start="${stamp(start)}" '
+        'stop="${stamp(start.add(const Duration(minutes: 5)))}">'
+        '<title>T$minutes</title></programme>',
+      );
+    }
+    buffer.write('</tv>');
+    final xml = buffer.toString();
+    final scan = XmltvScan(now: now, lowRam: true)
+      ..add(xml)
+      ..close();
+    expect(scan.programmes, hasLength(xmltvLowRamProgrammeCap));
+    expect(scan.programmes.any((program) => program.title == 'T0'), isTrue);
+    // Five hours ahead is inside six, but not among the 32 nearest.
+    expect(scan.programmes.any((program) => program.title == 'T300'), isFalse);
+    // Seven hours ahead is outside the short window entirely.
+    expect(scan.programmes.any((program) => program.title == 'T420'), isFalse);
+
+    final wide = XmltvScan(now: now)..add(xml);
+    expect(wide.programmes.length, greaterThan(xmltvLowRamProgrammeCap));
+    expect(wide.programmes.any((program) => program.title == 'T300'), isTrue);
+    expect(wide.programmes.any((program) => program.title == 'T420'), isTrue);
+
+    final cached = [
+      for (var hour = -2; hour < 12; hour++)
+        DirectProgram(
+          id: 'c|$hour',
+          channelKey: 'c',
+          title: 'H$hour',
+          start: now.add(Duration(hours: hour)),
+          end: now.add(Duration(hours: hour, minutes: 30)),
+        ),
+    ];
+    final trimmed = trimGuidePrograms(cached, now: now);
+    expect(trimmed.map((program) => program.title), [
+      'H-2',
+      'H-1',
+      'H0',
+      'H1',
+      'H2',
+      'H3',
+      'H4',
+      'H5',
+    ]);
+    expect(identical(trimGuidePrograms(trimmed, now: now), trimmed), isTrue);
+  });
+
   test('m3u keeps resolution and the last mo fin report', () {
     const playlist = '''
 #EXTM3U

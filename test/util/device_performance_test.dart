@@ -73,6 +73,53 @@ void main() {
     });
   });
 
+  group('deviceMemoryAtMost2Gb', () {
+    test('includes the 1.5GB Fire TV and a 2GB box, not a 3GB one', () {
+      expect(deviceMemoryAtMost2Gb({'totalMem': 1395864371}), isTrue);
+      expect(deviceMemoryAtMost2Gb({'totalMem': 1879048192}), isTrue);
+      expect(deviceMemoryAtMost2Gb({'totalMem': twoGigabyteRamBytes}), isTrue);
+      expect(
+        deviceMemoryAtMost2Gb({'totalMem': twoGigabyteRamBytes + 1}),
+        isFalse,
+      );
+      expect(deviceMemoryAtMost2Gb({'totalMem': 3006477107}), isFalse);
+    });
+
+    test('the low ram flag is enough, and a missing probe is not', () {
+      expect(
+        deviceMemoryAtMost2Gb({'totalMem': 4294967296, 'lowRam': true}),
+        isTrue,
+      );
+      expect(deviceMemoryAtMost2Gb(const {}), isFalse);
+      expect(deviceMemoryAtMost2Gb({'totalMem': 0}), isFalse);
+      expect(deviceMemoryAtMost2Gb({'totalMem': -1}), isFalse);
+    });
+  });
+
+  group('guidePreviewVideoAllowed', () {
+    test('stays off at 2GB even when the user asked for video', () {
+      expect(
+        guidePreviewVideoAllowed(
+          userEnabled: true,
+          memory: {'totalMem': 1395864371},
+        ),
+        isFalse,
+      );
+    });
+
+    test('plays on a larger device only when the user left it on', () {
+      const shield = <String, dynamic>{'totalMem': 3006477107};
+      expect(
+        guidePreviewVideoAllowed(userEnabled: true, memory: shield),
+        isTrue,
+      );
+      expect(
+        guidePreviewVideoAllowed(userEnabled: false, memory: shield),
+        isFalse,
+      );
+    });
+  });
+
   group('resolveDevicePerformanceTier', () {
     const small = {'totalMem': 900000000};
     const large = {'totalMem': 4294967296};

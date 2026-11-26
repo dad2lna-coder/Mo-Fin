@@ -5,13 +5,27 @@ import 'package:media_kit/media_kit.dart';
 ///
 /// The preview arms this just before it leaves the tree. Dispose presents
 /// the player only when that player is the shared backend and the open has
-/// finished. Anything else is stopped so only one stream is live.
+/// finished. A private preview player is disposed instead, and [released]
+/// does not complete until that dispose has returned. Full-screen playback
+/// waits on it so it never calls into mpv while the preview handle is going
+/// away.
 class GuidePreviewHandoff {
   static String? _armedUrl;
   static Player? _player;
   static String? _url;
   static double? _volume;
   static double? _restoredVolume;
+  static Future<void> _released = Future<void>.value();
+
+  /// Completes after the guide preview player has finished disposing.
+  static Future<void> get released => _released;
+
+  /// Chains [pending] onto [released]. Failures still unblock playback.
+  static void hold(Future<void> pending) {
+    _released = _released.then((_) => pending, onError: (_, _) {});
+  }
+
+  static bool get hasPending => _player != null;
 
   static void arm(String url) {
     _armedUrl = url;
@@ -33,8 +47,19 @@ class GuidePreviewHandoff {
       url != null && url.isNotEmpty && _armedUrl == url;
 
   /// [volume] is what the shared player used before the preview muted it.
+  /// A player whose native handle is already gone is not presented.
   static void present(Player player, String url, {double? volume}) {
     if (!armedFor(url)) return;
+    try {
+      final dynamic native = player.platform;
+      if (native == null || native.disposed == true) {
+        disarm();
+        return;
+      }
+    } catch (_) {
+      disarm();
+      return;
+    }
     _player = player;
     _url = url;
     _volume = volume;
