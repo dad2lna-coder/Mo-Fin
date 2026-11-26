@@ -6,6 +6,7 @@ import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
 import 'direct_iptv_client.dart';
+import 'guide_tmdb.dart';
 import 'models.dart';
 
 /// Session header for Moonbase. The value is the signed-in access token,
@@ -23,9 +24,10 @@ Map<String, String> recordingSessionHeaders(MediaServerClient client) {
 }
 
 Uri recordingEndpoint(String? baseUrl, String path) {
-  final base = (baseUrl ?? 'http://moonbase.local')
-      .trim()
-      .replaceAll(RegExp(r'/+$'), '');
+  final base = (baseUrl ?? 'http://moonbase.local').trim().replaceAll(
+    RegExp(r'/+$'),
+    '',
+  );
   final root = base.endsWith('/') ? base : '$base/';
   return Uri.parse(root).resolve(path);
 }
@@ -38,6 +40,9 @@ class DirectRecording {
   final DateTime start;
   final DateTime end;
   final String status;
+  final String? failureReason;
+  final String? path;
+  final String? itemId;
 
   const DirectRecording({
     required this.id,
@@ -46,6 +51,9 @@ class DirectRecording {
     required this.start,
     required this.end,
     required this.status,
+    this.failureReason,
+    this.path,
+    this.itemId,
   });
 
   /// Red-dot states. Finished and failed jobs stay off the guide.
@@ -95,6 +103,7 @@ class DirectIptvRecordings {
     required DateTime end,
     String? streamUrl,
     String? recUrl,
+    DirectProgram? program,
   }) async {
     final payload = jsonEncode({
       'tvgId': tvgId,
@@ -104,6 +113,7 @@ class DirectIptvRecordings {
       if (streamUrl != null && streamUrl.trim().isNotEmpty)
         'streamUrl': streamUrl.trim(),
       if (recUrl != null && recUrl.trim().isNotEmpty) 'recUrl': recUrl.trim(),
+      if (program != null) ...directRecordingGuideFields(program),
     });
     final result = await _send('POST', recordingsPath, body: payload);
     final parsed = _one(result.body, now: DateTime.now());
@@ -114,11 +124,14 @@ class DirectIptvRecordings {
             : '$tvgId@${start.toUtc().toIso8601String()}');
     return DirectRecording(
       id: id,
-      tvgId: tvgId,
-      title: title,
-      start: start,
-      end: end,
-      status: parsed?.status == 'recording' ? 'recording' : 'scheduled',
+      tvgId: parsed != null && parsed.tvgId.isNotEmpty ? parsed.tvgId : tvgId,
+      title: parsed != null && parsed.title.isNotEmpty ? parsed.title : title,
+      start: parsed?.start ?? start,
+      end: parsed?.end ?? end,
+      status: parsed?.status ?? 'scheduled',
+      failureReason: parsed?.failureReason,
+      path: parsed?.path,
+      itemId: parsed?.itemId,
     );
   }
 
@@ -340,6 +353,9 @@ DirectRecording? directRecordingFromJson(
     start: start,
     end: end,
     status: status,
+    failureReason: _blank(json['failureReason']),
+    path: _blank(json['path']),
+    itemId: _blank(json['itemId']),
   );
 }
 
@@ -390,4 +406,78 @@ String _status(
     default:
       return value;
   }
+}
+
+String? _blank(Object? value) {
+  if (value == null) return null;
+  final text = value.toString().trim();
+  return text.isEmpty ? null : text;
+}
+
+/// Guide fields Moonbase 2.4.7 reads on `POST /Moonfin/LiveTv/Direct/Recordings`.
+/// Unknown values are left out so the server does not invent them.
+Map<String, Object> directRecordingGuideFields(DirectProgram program) {
+  final fields = <String, Object>{};
+  final series = program.title.trim();
+  if (series.isNotEmpty) fields['series'] = series;
+  final episodeTitle = program.episodeTitle?.trim() ?? '';
+  if (episodeTitle.isNotEmpty) fields['episodeTitle'] = episodeTitle;
+  final season = program.seasonNumber;
+  if (season != null && season >= 0) fields['season'] = season;
+  final episode = program.episodeNumber;
+  if (episode != null && episode >= 0) fields['episode'] = episode;
+  final categories = [
+    for (final category in program.categories)
+      if (category.trim().isNotEmpty) category.trim(),
+  ];
+  if (categories.isNotEmpty) fields['category'] = categories.join(', ');
+  final movie = _guideIsMovie(categories);
+  if (movie != null) fields['isMovie'] = movie;
+  final year = _guideYear(program, movie);
+  if (year != null) fields['year'] = year;
+  final aired = program.originalAirDate;
+  if (aired != null) {
+    String two(int number) => number.toString().padLeft(2, '0');
+    fields['originalAirDate'] =
+        '${aired.year}-${two(aired.month)}-${two(aired.day)}';
+  }
+  return fields;
+}
+
+/// Status text for the recordings list. The server values stay lowercase.
+String directRecordingStatusLabel(String status) {
+  switch (status) {
+    case 'scheduled':
+      return 'Scheduled';
+    case 'recording':
+      return 'Recording';
+    case 'completed':
+      return 'Completed';
+    case 'failed':
+      return 'Failed';
+    case 'cancelled':
+      return 'Cancelled';
+    default:
+      if (status.isEmpty) return 'Scheduled';
+      return status[0].toUpperCase() + status.substring(1);
+  }
+}
+
+bool? _guideIsMovie(List<String> categories) {
+  for (final category in categories) {
+    final lower = category.toLowerCase();
+    if (lower.contains('movie') || lower.contains('film')) return true;
+  }
+  return null;
+}
+
+int? _guideYear(DirectProgram program, bool? movie) {
+  final explicit = program.year;
+  if (explicit != null && explicit >= 1900 && explicit <= 2100) return explicit;
+  final fromTitle = extractGuideYear(program.title);
+  if (fromTitle != null) return fromTitle;
+  if (movie == true && program.originalAirDate != null) {
+    return program.originalAirDate!.year;
+  }
+  return null;
 }

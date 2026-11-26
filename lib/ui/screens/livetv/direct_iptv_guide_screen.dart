@@ -712,6 +712,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
           end: program.end,
           streamUrl: channel.streamUrl,
           recUrl: channel.mofinRecUrl,
+          program: program,
         );
         if (!mounted) return;
         setState(() => _recordings = [..._recordings, created]);

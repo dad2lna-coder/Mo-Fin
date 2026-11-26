@@ -98,6 +98,23 @@ https://dispatch/stream/7.ts
     expect(programme.episodeNumber, 19);
   });
 
+  test('xmltv date is a year or an original air date, not both', () {
+    const xml =
+        '<tv>'
+        '<programme start="20261021120000 +0000" stop="20261021130000 +0000" channel="hbo">'
+        '<title>Heat</title><date>19951215</date><category>Movies</category>'
+        '</programme>'
+        '<programme start="20261021130000 +0000" stop="20261021140000 +0000" channel="hbo">'
+        '<title>Older</title><date>1999</date>'
+        '</programme>'
+        '</tv>';
+    final programmes = parseXmltv(xml);
+    expect(programmes.first.originalAirDate, DateTime.utc(1995, 12, 15));
+    expect(programmes.first.year, isNull);
+    expect(programmes.last.year, 1999);
+    expect(programmes.last.originalAirDate, isNull);
+  });
+
   test('a relative rendition resolves against the url after the redirect', () {
     const relative = 'subtitle/en/playlist.m3u8?s=1';
     const master =

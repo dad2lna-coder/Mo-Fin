@@ -148,6 +148,8 @@ class ParsedXmltvProgramme {
   final int? seasonNumber;
   final int? episodeNumber;
   final List<String> categories;
+  final int? year;
+  final DateTime? originalAirDate;
 
   const ParsedXmltvProgramme({
     required this.channelId,
@@ -159,6 +161,8 @@ class ParsedXmltvProgramme {
     this.seasonNumber,
     this.episodeNumber,
     this.categories = const [],
+    this.year,
+    this.originalAirDate,
   });
 }
 
@@ -310,6 +314,7 @@ class XmltvScan {
     final title = _firstTag(inner, 'title') ?? '';
     if (title.isEmpty) return;
     final numbering = _episodeNumbering(inner);
+    final dateText = _firstTag(inner, 'date');
     programmes.add(
       ParsedXmltvProgramme(
         channelId: channel,
@@ -321,6 +326,8 @@ class XmltvScan {
         seasonNumber: numbering?.season,
         episodeNumber: numbering?.episode,
         categories: _allTags(inner, 'category'),
+        year: parseXmltvYear(dateText),
+        originalAirDate: parseXmltvAirDate(dateText),
       ),
     );
   }
@@ -353,6 +360,44 @@ String plutoStreamUrl(String channelId) {
 String plutoWebProxyUrl(String id, {Uri? page}) {
   final origin = (page ?? Uri.base).origin;
   return '$origin/mofin/pluto/plu-${Uri.encodeComponent(id)}.m3u8';
+}
+
+/// XMLTV `<date>` when it is only a year (`1999`). A full day is an air date,
+/// not a production year.
+int? parseXmltvYear(String? raw) {
+  final text = raw?.trim() ?? '';
+  if (!RegExp(r'^(?:19|20)\d{2}$').hasMatch(text)) return null;
+  return int.parse(text);
+}
+
+/// XMLTV `<date>` as a calendar day: `YYYYMMDD` or `YYYY-MM-DD`.
+DateTime? parseXmltvAirDate(String? raw) {
+  final text = raw?.trim() ?? '';
+  if (text.isEmpty) return null;
+  final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(text);
+  if (iso != null) {
+    return _utcGuideDate(
+      int.parse(iso.group(1)!),
+      int.parse(iso.group(2)!),
+      int.parse(iso.group(3)!),
+    );
+  }
+  final compact = RegExp(r'^(\d{4})(\d{2})(\d{2})$').firstMatch(text);
+  if (compact != null) {
+    return _utcGuideDate(
+      int.parse(compact.group(1)!),
+      int.parse(compact.group(2)!),
+      int.parse(compact.group(3)!),
+    );
+  }
+  return null;
+}
+
+DateTime? _utcGuideDate(int year, int month, int day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  final date = DateTime.utc(year, month, day);
+  if (date.year != year || date.month != month || date.day != day) return null;
+  return date;
 }
 
 /// `20261021120000 +0000` and the same form with a colon in the offset.
@@ -551,6 +596,8 @@ DirectIptvSnapshot assembleSnapshot({
         seasonNumber: programme.seasonNumber,
         episodeNumber: programme.episodeNumber,
         categories: programme.categories,
+        year: programme.year,
+        originalAirDate: programme.originalAirDate,
       ),
     );
   }
@@ -614,6 +661,8 @@ DirectIptvSnapshot _snapshotFromXmlChannels({
         seasonNumber: programme.seasonNumber,
         episodeNumber: programme.episodeNumber,
         categories: programme.categories,
+        year: programme.year,
+        originalAirDate: programme.originalAirDate,
       ),
     );
   }

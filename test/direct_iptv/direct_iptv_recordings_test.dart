@@ -112,6 +112,97 @@ void main() {
     expect(created.id, 'job-1');
     expect(created.status, 'scheduled');
     expect(created.tvgId, 'news');
+    expect(body.containsKey('series'), isFalse);
+    expect(body.containsKey('episodeTitle'), isFalse);
+    expect(body.containsKey('season'), isFalse);
+    expect(body.containsKey('episode'), isFalse);
+    expect(body.containsKey('year'), isFalse);
+    expect(body.containsKey('isMovie'), isFalse);
+    expect(body.containsKey('category'), isFalse);
+    expect(body.containsKey('originalAirDate'), isFalse);
+  });
+
+  test('schedule sends guide fields the program actually has', () async {
+    final transport = _Transport(
+      (call) => const DirectIptvHttpResult(
+        201,
+        '{"id":"job-2","status":"scheduled"}',
+      ),
+    );
+    final client = _client(transport);
+    final show = DirectProgram(
+      id: 'p',
+      channelKey: 'direct:src:news',
+      title: 'The Office',
+      start: start,
+      end: end,
+      episodeTitle: 'The Fire',
+      seasonNumber: 6,
+      episodeNumber: 19,
+      categories: const ['Series', 'Comedy'],
+      originalAirDate: DateTime.utc(2010, 5, 6),
+    );
+    await client.schedule(
+      tvgId: 'news',
+      title: show.title,
+      start: start,
+      end: end,
+      program: show,
+    );
+    final showBody =
+        jsonDecode(transport.calls.single.body!) as Map<String, dynamic>;
+    expect(showBody['series'], 'The Office');
+    expect(showBody['episodeTitle'], 'The Fire');
+    expect(showBody['season'], 6);
+    expect(showBody['episode'], 19);
+    expect(showBody['category'], 'Series, Comedy');
+    expect(showBody['originalAirDate'], '2010-05-06');
+    expect(showBody.containsKey('year'), isFalse);
+    expect(showBody.containsKey('isMovie'), isFalse);
+
+    final movieTransport = _Transport(
+      (call) => const DirectIptvHttpResult(201, '{"id":"job-3"}'),
+    );
+    final movieClient = _client(movieTransport);
+    await movieClient.schedule(
+      tvgId: 'hbo',
+      title: 'Heat',
+      start: start,
+      end: end,
+      program: DirectProgram(
+        id: 'm',
+        channelKey: 'direct:src:hbo',
+        title: 'Heat',
+        start: start,
+        end: end,
+        categories: const ['Movies'],
+        originalAirDate: DateTime.utc(1995, 12, 15),
+      ),
+    );
+    final movieBody =
+        jsonDecode(movieTransport.calls.single.body!) as Map<String, dynamic>;
+    expect(movieBody['series'], 'Heat');
+    expect(movieBody['category'], 'Movies');
+    expect(movieBody['isMovie'], isTrue);
+    expect(movieBody['year'], 1995);
+    expect(movieBody['originalAirDate'], '1995-12-15');
+    expect(movieBody.containsKey('episodeTitle'), isFalse);
+    expect(movieBody.containsKey('season'), isFalse);
+    expect(movieBody.containsKey('episode'), isFalse);
+
+    final titled = directRecordingGuideFields(
+      DirectProgram(
+        id: 'y',
+        channelKey: 'c',
+        title: 'Heat (1995)',
+        start: start,
+        end: end,
+        categories: const ['Film'],
+      ),
+    );
+    expect(titled['year'], 1995);
+    expect(titled['isMovie'], isTrue);
+    expect(titled.containsKey('originalAirDate'), isFalse);
   });
 
   test('list and delete use the Moonbase recordings route', () async {
@@ -132,6 +223,8 @@ void main() {
           'start': start.subtract(const Duration(hours: 3)).toIso8601String(),
           'end': start.subtract(const Duration(hours: 2)).toIso8601String(),
           'status': 'completed',
+          'path': '/media/Shows/Nightly/Nightly - 2026-10-22.ts',
+          'itemId': 'item-9',
         },
       ],
     });
@@ -151,6 +244,11 @@ void main() {
     expect(items.first.marksGuide, isTrue);
     expect(items.last.marksGuide, isFalse);
     expect(items.first.status, 'recording');
+    expect(items.last.status, 'completed');
+    expect(items.last.itemId, 'item-9');
+    expect(items.last.path, '/media/Shows/Nightly/Nightly - 2026-10-22.ts');
+    expect(items.last.failureReason, isNull);
+    expect(directRecordingStatusLabel('failed'), 'Failed');
 
     final channel = _channel('news');
     final program = _program(start, end);
@@ -277,4 +375,27 @@ void main() {
       );
     },
   );
+
+  test('a failed job keeps the server reason instead of the clock', () {
+    final parsed = parseDirectRecordings(
+      jsonEncode([
+        {
+          'id': 'bad',
+          'tvgId': 'news',
+          'title': 'Nightly',
+          'start': start.toIso8601String(),
+          'end': end.toIso8601String(),
+          'status': 'failed',
+          'failureReason': 'ffmpeg exit 1: connection reset',
+          'itemId': '',
+        },
+      ]),
+      now: start.add(const Duration(days: 2)),
+    );
+    expect(parsed.single.status, 'failed');
+    expect(parsed.single.failureReason, 'ffmpeg exit 1: connection reset');
+    expect(parsed.single.itemId, isNull);
+    expect(parsed.single.marksGuide, isFalse);
+    expect(directRecordingStatusLabel(parsed.single.status), 'Failed');
+  });
 }

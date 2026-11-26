@@ -297,6 +297,8 @@ class DirectProgram {
   final int? seasonNumber;
   final int? episodeNumber;
   final List<String> categories;
+  final int? year;
+  final DateTime? originalAirDate;
 
   const DirectProgram({
     required this.id,
@@ -309,6 +311,8 @@ class DirectProgram {
     this.seasonNumber,
     this.episodeNumber,
     this.categories = const [],
+    this.year,
+    this.originalAirDate,
   });
 
   bool airsAt(DateTime moment) =>
@@ -325,6 +329,9 @@ class DirectProgram {
     if (seasonNumber != null) 'seasonNumber': seasonNumber,
     if (episodeNumber != null) 'episodeNumber': episodeNumber,
     'categories': categories,
+    if (year != null) 'year': year,
+    if (originalAirDate != null)
+      'originalAirDate': _airDateText(originalAirDate!),
   };
 
   factory DirectProgram.fromJson(Map<String, dynamic> json) {
@@ -341,6 +348,8 @@ class DirectProgram {
       categories: (json['categories'] as List<dynamic>? ?? const [])
           .map((entry) => entry.toString())
           .toList(),
+      year: _asInt(json['year']),
+      originalAirDate: _airDate(json['originalAirDate']),
     );
   }
 }
@@ -407,4 +416,29 @@ int? _asInt(dynamic value) {
   if (value is num) return value.toInt();
   if (value is String) return int.tryParse(value);
   return null;
+}
+
+/// Calendar date, not a timestamp. A UTC midnight stays on that day.
+DateTime? _airDate(dynamic value) {
+  if (value == null) return null;
+  final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})')
+      .firstMatch(value.toString().trim());
+  if (match == null) return null;
+  return _utcDate(
+    int.parse(match.group(1)!),
+    int.parse(match.group(2)!),
+    int.parse(match.group(3)!),
+  );
+}
+
+String _airDateText(DateTime value) {
+  String two(int number) => number.toString().padLeft(2, '0');
+  return '${value.year}-${two(value.month)}-${two(value.day)}';
+}
+
+DateTime? _utcDate(int year, int month, int day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  final date = DateTime.utc(year, month, day);
+  if (date.year != year || date.month != month || date.day != day) return null;
+  return date;
 }
