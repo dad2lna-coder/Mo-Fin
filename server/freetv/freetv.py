@@ -330,9 +330,18 @@ TIME_RE = re.compile(rb"^\s*(\d{14})(?:\s*([+-])(\d{2}):?(\d{2}))?")
 CHANNEL_ID_RE = re.compile(rb'<channel\s[^>]*\bid\s*=\s*"([^"]*)"')
 CHILD_RE = re.compile(rb"<([a-zA-Z-]+)\b([^>]*?)(/>|>(.*?)</\1\s*>)", re.S)
 KEEP_CHILDREN = {b"title", b"sub-title", b"desc", b"category", b"episode-num", b"date",
+                 b"icon", b"rating", b"series-id",
                  b"live", b"new", b"premiere", b"previously-shown"}
 DROP_EPISODE = re.compile(rb'system\s*=\s*"(?:pluto|original-air-date)"')
 GAP_RE = re.compile(rb">\s+<")
+# "S1 E17 - ", "S01E17:", "s1 e17 – " at the start of a sub-title.
+EP_PREFIX = re.compile(r"(?i)^\s*S\s*(\d+)\s*E\s*(\d+)\s*[-:\u2013\u2014]\s*")
+DATE_OK = re.compile(r"^(?:\d{4}|\d{8})$")
+JUNK_DATES = {"00010101", "19700101"}
+# A refresh this thin, compared with the programmes already in the served
+# window, is a broken upstream (Plex US has come back empty and wiped the
+# guide). Zero is always too thin when the current copy has anything.
+GUIDE_MIN_FRACTION = 0.30
 
 
 def xmltv_time(raw):
@@ -358,18 +367,60 @@ def short_desc(body):
     return cut.encode() + "\u2026".encode()
 
 
+def xml_text(body):
+    if not body:
+        return ""
+    raw = re.sub(rb"<[^>]+>", b" ", body).decode("utf-8", "replace")
+    return re.sub(r"\s+", " ", html.unescape(raw)).strip()
+
+
 def slim_inner(inner):
+    matches = list(CHILD_RE.finditer(inner))
+    title = ""
+    has_episode = False
+    for m in matches:
+        tag = m.group(1).lower()
+        if tag == b"title" and not title:
+            title = xml_text(m.group(4))
+        elif tag == b"episode-num" and not DROP_EPISODE.search(m.group(2) or b""):
+            has_episode = True
     out = []
-    for m in CHILD_RE.finditer(inner):
+    added_ep = None
+    for m in matches:
         tag = m.group(1).lower()
         if tag not in KEEP_CHILDREN:
             continue
-        if tag == b"episode-num" and DROP_EPISODE.search(m.group(2)):
+        if tag == b"episode-num" and DROP_EPISODE.search(m.group(2) or b""):
+            continue
+        if tag == b"date":
+            raw = xml_text(m.group(4))
+            if raw in JUNK_DATES or not DATE_OK.fullmatch(raw):
+                continue
+            out.append(GAP_RE.sub(b"><", m.group(0).strip()))
+            continue
+        if tag == b"sub-title":
+            text = xml_text(m.group(4))
+            if not text or text.casefold() == title.casefold():
+                continue
+            pref = EP_PREFIX.match(text)
+            if pref:
+                if added_ep is None and not has_episode:
+                    added_ep = (int(pref.group(1)), int(pref.group(2)))
+                text = text[pref.end():].strip()
+                if not text or text.casefold() == title.casefold():
+                    continue
+                attrs = m.group(2) or b""
+                out.append(b"<sub-title" + attrs + b">" +
+                           xml_escape(text).encode("utf-8") + b"</sub-title>")
+                continue
+            out.append(GAP_RE.sub(b"><", m.group(0).strip()))
             continue
         if tag == b"desc" and m.group(4) is not None:
             out.append(b"<desc" + m.group(2) + b">" + short_desc(m.group(4).strip()) + b"</desc>")
             continue
         out.append(GAP_RE.sub(b"><", m.group(0).strip()))
+    if added_ep is not None and not has_episode:
+        out.append(b'<episode-num system="onscreen">S%dE%d</episode-num>' % added_ep)
     return b"".join(out)
 
 
@@ -431,10 +482,78 @@ class Programmes:
     def __len__(self):
         return len(self.starts)
 
+    def pieces(self):
+        for i in range(len(self.starts)):
+            yield (self.starts[i], self.stops[i], self.blob[self.offs[i]:self.offs[i + 1]])
+
     def window(self, lo, hi):
         for i in range(len(self.starts)):
             if self.stops[i] > lo and self.starts[i] < hi:
                 yield self.blob[self.offs[i]:self.offs[i + 1]]
+
+
+def programmes_in_window(progs, now=None):
+    """How many stored programmes overlap the window /guide.xml actually serves."""
+    now = time.time() if now is None else now
+    lo, hi = now - PAST, now + FUTURE
+    total = 0
+    for plist in (progs or {}).values():
+        if not plist:
+            continue
+        total += sum(1 for _ in plist.window(lo, hi))
+    return total
+
+
+def guide_refresh_ok(old_n, new_n):
+    """False when a refresh should not replace the current copy."""
+    if old_n <= 0:
+        return True
+    if new_n <= 0:
+        return False
+    return new_n >= old_n * GUIDE_MIN_FRACTION
+
+
+def merge_programmes(sources):
+    """Programmes in priority order. The first source that has any data is kept
+    whole. Each later source adds a programme only where nothing earlier covers
+    that time, so a stack is not blank when a backup feed has a guide."""
+    chosen = []
+    started = False
+    for plist in sources:
+        if not plist or len(plist) == 0:
+            continue
+        for s, e, elem in plist.pieces():
+            if started and any(e > os_ and s < oe for os_, oe, _ in chosen):
+                continue
+            chosen.append((s, e, elem))
+        started = True
+    if not chosen:
+        return None
+    return Programmes(chosen)
+
+
+def stack_programmes(st, blocked=None):
+    """Primary guide first, then the other members in stack order, filling gaps."""
+    blocked = blocked or {}
+    order, seen = [], set()
+    primary = st.get("primary")
+    if isinstance(primary, str) and primary:
+        order.append(primary)
+        seen.add(primary)
+    for member in st.get("members") or []:
+        if isinstance(member, str) and member not in seen:
+            order.append(member)
+            seen.add(member)
+    sources = []
+    for full in order:
+        if full in blocked:
+            continue
+        got = member_channel(full)
+        if not got:
+            continue
+        provider, cid, _ch = got
+        sources.append(provider.progs.get(cid))
+    return merge_programmes(sources)
 
 
 # --- Providers --------------------------------------------------------------------
@@ -509,9 +628,21 @@ class Provider:
             try:
                 got = self._guide(set(self.channels))
                 if got is not None:
-                    self.guide_ids, self.progs, self.guide_etag = got
-                    notes.append("guide %d ch %d prog" % (len(self.guide_ids),
-                                                          sum(len(v) for v in self.progs.values())))
+                    ids, progs, etag = got
+                    old_n = programmes_in_window(self.progs)
+                    new_n = programmes_in_window(progs)
+                    if not guide_refresh_ok(old_n, new_n):
+                        # Remember the etag so the same bad file is a 304 next
+                        # time, but leave the programmes (and channel ids) in
+                        # place. A later file with a new etag is compared again.
+                        self.guide_etag = etag
+                        log("WARNING %s guide refresh has %d programmes in the served window, "
+                            "keeping last-known-good (%d)" % (self.key, new_n, old_n))
+                        notes.append("guide kept last-known-good %d (refresh %d)" % (old_n, new_n))
+                    else:
+                        self.guide_ids, self.progs, self.guide_etag = ids, progs, etag
+                        notes.append("guide %d ch %d prog" % (len(self.guide_ids),
+                                                              sum(len(v) for v in self.progs.values())))
                 else:
                     notes.append("guide 304")
             except Exception as e:
@@ -2321,7 +2452,7 @@ def playlist_entries():
         name = st.get("name") or display_name(prim, ch)
         out.append({"id": st["id"], "name": name, "logo": ch.get("logo", ""),
                     "group": st.get("group") or ps.get("group") or fallback_group(p, ch), "chno": chno,
-                    "progs": p.progs.get(cid),
+                    "progs": stack_programmes(st, blocked),
                     "res": (snap.get(st["id"]) or {}).get("res") or (snap[best[1]]["res"] if best else None),
                     "sort": (PROVIDERS.index(p), chno_key(chno), name.lower()), "stack": st})
     out.sort(key=lambda e: e["sort"])

@@ -30,6 +30,7 @@ class GuideQuery {
     int? season,
     int? episode,
     String? episodeNum,
+    int? year,
   }) {
     final fromNum = parseEpisodeNum(episodeNum);
     final fromTitle = parseSeasonEpisode(title);
@@ -41,7 +42,7 @@ class GuideQuery {
       overview: _blank(overview),
       season: resolvedSeason,
       episode: resolvedEpisode,
-      year: extractGuideYear(title),
+      year: year ?? extractGuideYear(title),
     );
   }
 

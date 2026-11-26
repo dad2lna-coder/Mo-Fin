@@ -3,8 +3,52 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/direct_iptv/guide_tmdb.dart';
 import 'package:moonfin/direct_iptv/guide_tmdb_client.dart';
+import 'package:moonfin/ui/screens/livetv/guide_tmdb_panel.dart';
 
 void main() {
+  group('focused programme art', () {
+    test('prefers a tmdb still, then the programme icon, then the logo', () {
+      const still = GuideTmdbHit(
+        id: 1,
+        mediaType: 'tv',
+        title: 'Show',
+        stillUrl: 'https://img/still.jpg',
+        posterUrl: 'https://img/poster.jpg',
+      );
+      final fromStill = guideFocusedArt(
+        hit: still,
+        programImageUrl: 'https://img/epg.jpg',
+        channelLogoUrl: 'https://img/logo.png',
+      );
+      expect(fromStill?.url, 'https://img/still.jpg');
+      expect(fromStill?.wide, isTrue);
+
+      const poster = GuideTmdbHit(
+        id: 1,
+        mediaType: 'movie',
+        title: 'Heat',
+        posterUrl: 'https://img/poster.jpg',
+      );
+      expect(
+        guideFocusedArt(hit: poster, programImageUrl: 'https://img/epg.jpg')
+            ?.url,
+        'https://img/poster.jpg',
+      );
+
+      final fromGuide = guideFocusedArt(
+        programImageUrl: 'https://img/epg.jpg',
+        channelLogoUrl: 'https://img/logo.png',
+      );
+      expect(fromGuide?.url, 'https://img/epg.jpg');
+      expect(fromGuide?.logo, isFalse);
+
+      final logo = guideFocusedArt(channelLogoUrl: 'https://img/logo.png');
+      expect(logo?.url, 'https://img/logo.png');
+      expect(logo?.logo, isTrue);
+      expect(guideFocusedArt(), isNull);
+    });
+  });
+
   group('title normalization', () {
     test('strips broadcast tags, quality, and episode suffixes', () {
       expect(
@@ -20,6 +64,10 @@ void main() {
       expect(normalizeGuideTitle('Encore: The Office (1080p)'), 'the office');
       expect(extractGuideYear('The Office (2005)'), 2005);
       expect(extractGuideYear('1917'), isNull);
+      expect(
+        GuideQuery.resolve(title: 'Heat', year: 1995).year,
+        1995,
+      );
     });
 
     test('reads season and episode from the title and from xmltv', () {

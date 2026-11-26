@@ -48,6 +48,7 @@ https://dispatch/stream/7.ts
     final xml =
         '<tv><programme start="20261021120000 +0000" stop="20261021130000 +0000" channel="pluto-news">'
         '<title>Noon News</title><sub-title>The hour</sub-title>'
+        '<icon src="https://cdn/noon.jpg"/>'
         '<desc>Today $amp tomorrow</desc><category>News</category></programme>'
         '<programme start="20261021130000 +0000" stop="20261021140000 +0000" channel="other">'
         '<title>Skip</title></programme></tv>';
@@ -56,6 +57,7 @@ https://dispatch/stream/7.ts
     expect(programmes.first.overview, 'Today & tomorrow');
     expect(programmes.first.episodeTitle, 'The hour');
     expect(programmes.first.categories, ['News']);
+    expect(programmes.first.imageUrl, 'https://cdn/noon.jpg');
 
     final source = DirectIptvSource(
       id: 'src',
@@ -81,6 +83,11 @@ https://dispatch/stream/7.ts
     expect(snapshot.programs, hasLength(1));
     expect(snapshot.programs.single.title, 'Noon News');
     expect(snapshot.programs.single.channelKey, 'direct:src:pluto-news');
+    expect(snapshot.programs.single.imageUrl, 'https://cdn/noon.jpg');
+    expect(
+      DirectProgram.fromJson(snapshot.programs.single.toJson()).imageUrl,
+      'https://cdn/noon.jpg',
+    );
     expect(source.effectiveM3uPath, '/output/m3u/');
     expect(source.effectiveEpgPath, '/output/epg/');
     expect(source.copyWith(epgPath: '-').effectiveEpgPath, isEmpty);
@@ -98,7 +105,7 @@ https://dispatch/stream/7.ts
     expect(programme.episodeNumber, 19);
   });
 
-  test('xmltv date is a year or an original air date, not both', () {
+  test('xmltv date keeps a year from yyyyMMdd and drops junk dates', () {
     const xml =
         '<tv>'
         '<programme start="20261021120000 +0000" stop="20261021130000 +0000" channel="hbo">'
@@ -107,12 +114,23 @@ https://dispatch/stream/7.ts
         '<programme start="20261021130000 +0000" stop="20261021140000 +0000" channel="hbo">'
         '<title>Older</title><date>1999</date>'
         '</programme>'
+        '<programme start="20261021140000 +0000" stop="20261021150000 +0000" channel="hbo">'
+        '<title>Zero</title><date>00010101</date>'
+        '</programme>'
+        '<programme start="20261021150000 +0000" stop="20261021160000 +0000" channel="hbo">'
+        '<title>Epoch</title><date>19700101</date>'
+        '</programme>'
         '</tv>';
     final programmes = parseXmltv(xml);
-    expect(programmes.first.originalAirDate, DateTime.utc(1995, 12, 15));
-    expect(programmes.first.year, isNull);
-    expect(programmes.last.year, 1999);
-    expect(programmes.last.originalAirDate, isNull);
+    expect(programmes[0].originalAirDate, DateTime.utc(1995, 12, 15));
+    expect(programmes[0].year, 1995);
+    expect(programmes[1].year, 1999);
+    expect(programmes[1].originalAirDate, isNull);
+    expect(programmes[2].year, isNull);
+    expect(programmes[2].originalAirDate, isNull);
+    expect(programmes[3].year, isNull);
+    expect(programmes[3].originalAirDate, isNull);
+    expect(parseXmltvYear('1995-12-15'), 1995);
   });
 
   test('a relative rendition resolves against the url after the redirect', () {
@@ -292,9 +310,9 @@ index.m3u8
       pieces.add(xml.substring(i, i + 5 < xml.length ? i + 5 : xml.length));
     }
     expect(whole.channels.length, 50);
-    // Window is one hour behind now and four ahead, so hour offsets -1..3
-    // overlap it and the rest of the -8..15 span is dropped.
-    expect(whole.programmes.length, 50 * 5);
+    // Window is two hours behind now and twelve ahead, so hour offsets
+    // -2..11 overlap it and the rest of the -8..15 span is dropped.
+    expect(whole.programmes.length, 50 * 14);
     expect(pieces.channels.length, 50);
     expect(
       pieces.programmes.map((p) => p.title).toList(),

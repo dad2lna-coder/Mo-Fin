@@ -1089,6 +1089,9 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     required DirectChannel? channel,
     required DirectProgram? program,
   }) {
+    final previewOn =
+        !_suspendPreview && _previewUrl != null && _previewUrl!.isNotEmpty;
+    final programImage = program?.imageUrl;
     final preview = ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: SizedBox(
@@ -1098,10 +1101,21 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
           fit: StackFit.expand,
           children: [
             const ColoredBox(color: Colors.black),
-            Center(child: _Logo(url: channel?.logoUrl, width: 72, height: 48)),
-            if (!_suspendPreview &&
-                _previewUrl != null &&
-                _previewUrl!.isNotEmpty)
+            if (!previewOn &&
+                programImage != null &&
+                programImage.isNotEmpty)
+              GuideProgramArt(
+                url: programImage,
+                width: compact ? 400 : 300,
+                height: compact ? 148 : 188,
+                expand: true,
+                fallback: Center(
+                  child: _Logo(url: channel?.logoUrl, width: 72, height: 48),
+                ),
+              )
+            else
+              Center(child: _Logo(url: channel?.logoUrl, width: 72, height: 48)),
+            if (previewOn)
               ExcludeFocus(
                 child: IgnorePointer(
                   child: DirectIptvPreviewPlayer(
@@ -1240,7 +1254,11 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
                     overview: program.overview,
                     season: program.seasonNumber,
                     episode: program.episodeNumber,
+                    year: program.year,
                   ),
+            programImageUrl: program?.imageUrl,
+            channelLogoUrl: channel?.logoUrl,
+            embedArt: true,
             builder: (context, hit) {
               final overview = hit?.displayOverview.isNotEmpty == true
                   ? hit!.displayOverview
@@ -1251,25 +1269,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (hit?.imageUrl != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: Image.network(
-                          hit!.imageUrl!,
-                          height: 72,
-                          width: hit.stillUrl != null ? 128 : 48,
-                          fit: BoxFit.cover,
-                          cacheWidth: _decodePx(
-                            context,
-                            hit.stillUrl != null ? 128 : 48,
-                          ),
-                          cacheHeight: _decodePx(context, 72),
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
-                      ),
-                    ),
                   if (episodeName != null &&
                       episodeName.isNotEmpty &&
                       episodeName != program?.title &&

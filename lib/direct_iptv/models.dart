@@ -299,6 +299,7 @@ class DirectProgram {
   final List<String> categories;
   final int? year;
   final DateTime? originalAirDate;
+  final String? imageUrl;
 
   const DirectProgram({
     required this.id,
@@ -313,6 +314,7 @@ class DirectProgram {
     this.categories = const [],
     this.year,
     this.originalAirDate,
+    this.imageUrl,
   });
 
   bool airsAt(DateTime moment) =>
@@ -332,6 +334,7 @@ class DirectProgram {
     if (year != null) 'year': year,
     if (originalAirDate != null)
       'originalAirDate': _airDateText(originalAirDate!),
+    if (imageUrl != null) 'imageUrl': imageUrl,
   };
 
   factory DirectProgram.fromJson(Map<String, dynamic> json) {
@@ -350,6 +353,7 @@ class DirectProgram {
           .toList(),
       year: _asInt(json['year']),
       originalAirDate: _airDate(json['originalAirDate']),
+      imageUrl: _optionalText(json['imageUrl']),
     );
   }
 }
@@ -416,6 +420,12 @@ int? _asInt(dynamic value) {
   if (value is num) return value.toInt();
   if (value is String) return int.tryParse(value);
   return null;
+}
+
+String? _optionalText(dynamic value) {
+  final text = value?.toString().trim();
+  if (text == null || text.isEmpty) return null;
+  return text;
 }
 
 /// Calendar date, not a timestamp. A UTC midnight stays on that day.

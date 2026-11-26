@@ -150,6 +150,7 @@ class ParsedXmltvProgramme {
   final List<String> categories;
   final int? year;
   final DateTime? originalAirDate;
+  final String? imageUrl;
 
   const ParsedXmltvProgramme({
     required this.channelId,
@@ -163,6 +164,7 @@ class ParsedXmltvProgramme {
     this.categories = const [],
     this.year,
     this.originalAirDate,
+    this.imageUrl,
   });
 }
 
@@ -179,10 +181,13 @@ class ParsedXmltvChannel {
 }
 
 /// How far either side of "now" a streamed guide keeps. The full file is
-/// never stored. The on-screen grid is three hours, so an hour of overlap
-/// behind now and four hours ahead is the working set for a 2 GB Fire TV.
-const xmltvWindowPast = Duration(hours: 1);
-const xmltvWindowFuture = Duration(hours: 4);
+/// never stored. Two hours back covers a show that started already, and
+/// twelve hours forward covers the rest of the day. Grid cells stay text;
+/// only the focused programme decodes an image, and each synopsis is cut
+/// so the longer window still fits a 32-bit Fire TV.
+const xmltvWindowPast = Duration(hours: 2);
+const xmltvWindowFuture = Duration(hours: 12);
+const xmltvOverviewMax = 320;
 
 /// Incremental XMLTV reader. Complete `<channel>` and `<programme>` elements
 /// are taken as they arrive. One element is capped so a broken file cannot
@@ -321,13 +326,14 @@ class XmltvScan {
         title: title,
         start: start,
         end: stop,
-        overview: _firstTag(inner, 'desc'),
+        overview: _capOverview(_firstTag(inner, 'desc')),
         episodeTitle: _firstTag(inner, 'sub-title'),
         seasonNumber: numbering?.season,
         episodeNumber: numbering?.episode,
         categories: _allTags(inner, 'category'),
         year: parseXmltvYear(dateText),
         originalAirDate: parseXmltvAirDate(dateText),
+        imageUrl: _iconSrc(inner),
       ),
     );
   }
@@ -362,18 +368,34 @@ String plutoWebProxyUrl(String id, {Uri? page}) {
   return '$origin/mofin/pluto/plu-${Uri.encodeComponent(id)}.m3u8';
 }
 
-/// XMLTV `<date>` when it is only a year (`1999`). A full day is an air date,
-/// not a production year.
+/// XMLTV `<date>`. A bare year is the production year. `YYYYMMDD` is an
+/// air date and still carries that year (epoch and zero dates do not).
 int? parseXmltvYear(String? raw) {
   final text = raw?.trim() ?? '';
-  if (!RegExp(r'^(?:19|20)\d{2}$').hasMatch(text)) return null;
-  return int.parse(text);
+  if (text.isEmpty || _junkXmltvDate(text)) return null;
+  final yearOnly = RegExp(r'^(\d{4})$').firstMatch(text);
+  if (yearOnly != null) return _realGuideYear(int.parse(yearOnly.group(1)!));
+  final compact = RegExp(r'^(\d{4})\d{4}$').firstMatch(text);
+  if (compact != null) return _realGuideYear(int.parse(compact.group(1)!));
+  final iso = RegExp(r'^(\d{4})-\d{2}-\d{2}').firstMatch(text);
+  if (iso != null) return _realGuideYear(int.parse(iso.group(1)!));
+  return null;
+}
+
+int? _realGuideYear(int year) {
+  if (year < 1880 || year > 2100) return null;
+  return year;
+}
+
+bool _junkXmltvDate(String text) {
+  final compact = text.replaceAll(RegExp(r'[^0-9]'), '');
+  return compact == '00010101' || compact == '19700101';
 }
 
 /// XMLTV `<date>` as a calendar day: `YYYYMMDD` or `YYYY-MM-DD`.
 DateTime? parseXmltvAirDate(String? raw) {
   final text = raw?.trim() ?? '';
-  if (text.isEmpty) return null;
+  if (text.isEmpty || _junkXmltvDate(text)) return null;
   final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(text);
   if (iso != null) {
     return _utcGuideDate(
@@ -598,6 +620,7 @@ DirectIptvSnapshot assembleSnapshot({
         categories: programme.categories,
         year: programme.year,
         originalAirDate: programme.originalAirDate,
+        imageUrl: programme.imageUrl,
       ),
     );
   }
@@ -663,6 +686,7 @@ DirectIptvSnapshot _snapshotFromXmlChannels({
         categories: programme.categories,
         year: programme.year,
         originalAirDate: programme.originalAirDate,
+        imageUrl: programme.imageUrl,
       ),
     );
   }
@@ -862,4 +886,12 @@ String? _blankToNull(String? value) {
   if (value == null) return null;
   final trimmed = value.trim();
   return trimmed.isEmpty ? null : trimmed;
+}
+
+String? _capOverview(String? text) {
+  if (text == null || text.length <= xmltvOverviewMax) return text;
+  var cut = text.substring(0, xmltvOverviewMax);
+  final space = cut.lastIndexOf(' ');
+  if (space >= xmltvOverviewMax - 80) cut = cut.substring(0, space);
+  return '${cut.trimRight()}\u2026';
 }
