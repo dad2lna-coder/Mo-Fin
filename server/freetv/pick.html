@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Free TV channels</title>
+<style>
+:root{color-scheme:dark;--bg:#111;--card:#1c1c1e;--line:#2c2c2e;--mut:#8e8e93;--acc:#0a84ff;--on:#30d158}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#eee;font:15px -apple-system,system-ui,sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:2;background:rgba(17,17,17,.96);padding:10px 12px 8px;border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0 0 8px}.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:8px 10px;min-height:38px}
+input[type=search]{flex:1;min-width:0;font-size:16px}select{flex:1;min-width:0}button{cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+.small{font-size:12px;color:var(--mut)}
+ul{list-style:none;margin:0;padding:0}li{border-bottom:1px solid var(--line);padding:8px 12px}
+.ch{display:flex;align-items:center;gap:10px}.ch img{width:44px;height:30px;object-fit:contain;background:#000;border-radius:5px;flex:none}
+.nm{flex:1;min-width:0}.nm b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nm span{font-size:12px;color:var(--mut)}.tag{font-size:10px;border:1px solid #555;border-radius:4px;padding:0 3px;margin-left:4px;color:#ccc}
+.sw{position:relative;width:50px;height:30px;flex:none}.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;background:#3a3a3c;border-radius:15px;transition:.15s}.sw i:before{content:"";position:absolute;width:26px;height:26px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.15s}
+.sw input:checked+i{background:var(--on)}.sw input:checked+i:before{transform:translateX(20px)}
+.ed{display:none;gap:6px;margin-top:8px;flex-wrap:wrap}.open .ed{display:flex}.ed input{flex:1;min-width:0;font-size:16px}.ed input.no{flex:0 0 80px}.ed input.rn{flex:1 0 100%}
+.nm i{font-style:normal;font-size:11px;color:var(--mut);margin-left:6px}.rp{font-size:11px;margin-left:4px;white-space:nowrap}.rp.bad{color:#ff6961}
+footer{position:fixed;left:0;right:0;bottom:0;background:rgba(28,28,30,.97);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center}
+footer .st{flex:1;font-size:13px;color:var(--mut)}#more{display:block;margin:12px auto}
+details{margin-top:6px}summary{color:var(--acc);cursor:pointer;font-size:14px}
+li.stk{background:#16202c}li.pk{background:#1d3350}.mem{display:flex;align-items:center;gap:6px;width:100%;font-size:13px}.mem span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mem button{min-height:30px;padding:2px 9px}.mem{flex-wrap:wrap}.mem>span{flex:1 0 100%}.mem .mb{display:flex;gap:6px;flex-wrap:wrap;padding-left:14px}
+.fc{display:flex;gap:4px;margin-right:8px;flex:none}.fc button{min-height:34px;min-width:38px;padding:2px 5px;font-size:18px;line-height:1;background:transparent;opacity:.45;filter:grayscale(.6)}
+.fc button.cur{opacity:1;filter:none}.fc button.cur.ok{background:#1f4d2b;border-color:#3fa34d}.fc button.cur.bad{background:#5a1f1f;border-color:#e0533d}.mem .fc button{min-height:30px;min-width:34px;font-size:16px}
+.sf{font-size:15px;letter-spacing:1px;margin-left:4px;white-space:nowrap}.sf.bad{outline:1px solid #e0533d;border-radius:6px}.ed label{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:6px;width:100%}.ed label select{flex:1}
+#sbar{position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom));background:#0a3a6b;padding:8px 12px;display:none;gap:8px;align-items:center;z-index:3}#sbar.on{display:flex}#sbar .st{flex:1;font-size:13px}
+#sug li{display:flex;gap:8px;align-items:center}#sug li span{flex:1;font-size:13px}
+#plli{padding:8px 12px;background:#0d0d0f}#plli video{width:100%;max-height:50vh;background:#000;border-radius:8px;display:block}
+#plli .pi{font-size:13px;margin:6px 0;color:#ccc}#plli .row button{flex:1}.tb{min-height:32px;padding:3px 10px}
+.ck{flex:none;display:flex;align-items:center;justify-content:center;width:36px;min-height:44px;margin:-6px -4px -6px -6px}.ck input{width:22px;height:22px;min-height:0;accent-color:var(--acc)}
+.qa{display:flex;gap:6px;margin-top:6px;align-items:center;padding-left:32px}.qa select{flex:1;min-height:40px;font-size:15px;padding:6px 8px}.qa button{min-height:40px;min-width:44px;padding:4px 8px;font-size:17px;line-height:1}
+.dh{flex:none;width:44px;min-height:40px;display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--mut);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;border:1px solid var(--line);border-radius:9px}
+body.drg{user-select:none;-webkit-user-select:none}li.drag{opacity:.85;background:#263a52;outline:2px solid var(--acc)}li.ckd{background:#1a2638}
+button.del{color:#ff6961}.mem button[data-a="mdel"]{color:#ff6961}
+#bbar{position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom));background:#2a1f4a;padding:8px 12px;display:none;gap:6px;align-items:center;z-index:3;flex-wrap:wrap}#bbar.on{display:flex}#bbar .st{flex:1 0 100%;font-size:13px}#bbar button,#bbar select{min-height:44px}#bbar select{flex:1 1 140px}
+li.dl{display:flex;align-items:center;gap:10px}li.dl img{width:44px;height:30px;object-fit:contain;background:#000;border-radius:5px;flex:none}li.dl .nm span{display:block}li.dl button{min-height:44px}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:10;display:none;overflow:auto;-webkit-overflow-scrolling:touch}.dlg.on{display:block}
+.dlg .box{background:var(--card);margin:max(12px,env(safe-area-inset-top)) auto 24px;max-width:640px;border-radius:14px;padding:14px;border:1px solid var(--line)}
+.dlg h2{font-size:17px;margin:0 0 8px}.dlg table{width:100%;border-collapse:collapse;font-size:14px}.dlg td,.dlg th{padding:4px;border-bottom:1px solid var(--line);text-align:left}
+#angr input{width:72px;font-size:16px;min-height:40px;padding:4px 6px}#angr button{min-height:40px;min-width:40px;padding:2px}#angr td.gn{word-break:break-word}
+#anprev{margin-top:8px;max-height:45vh;overflow:auto}#anprev .chg td:last-child{color:var(--on);font-weight:600}#anprev .bad{color:#ff6961}
+.t44,#lang,.ed select.lq,#agprev select{min-height:44px}#agprev td{vertical-align:middle}#agprev .ck{margin:0;width:44px}#agprev .why{display:block;font-size:11px;color:var(--mut)}
+#agprev table{table-layout:fixed}#agprev td:nth-child(2){word-break:break-word}#agprev select{width:100%;font-size:15px;padding:4px 6px}.lt{border-color:#4a7fbf;color:#9cc4ff}
+.dlg label.opt{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}.dlg label.opt input{min-height:0;width:20px;height:20px}
+</style></head><body>
+<header>
+ <h1>Free TV channels <span class="small" id="sum"></span></h1>
+ <div class="row"><input type="search" id="q" placeholder="Search channels" autocomplete="off"></div>
+ <div class="row"><select id="prov"></select><select id="cat"></select><select id="show">
+  <option value="all">All</option><option value="on">On only</option><option value="off">Off only</option><option value="broken">Reported broken</option><option value="removed">Removed from player</option><option value="stacks">Stacks</option><option value="deleted">Deleted</option></select></div>
+ <div class="row"><button id="smode">Stack channels…</button><button id="sugb">Suggest stacks (same name)</button></div>
+ <div class="row"><select id="lang" aria-label="Language"><option value="">All languages</option></select></div>
+ <div class="row"><button id="anb">Auto-number…</button><button id="undob" hidden>Undo last renumber</button><button id="agb" class="t44">Auto-group…</button><button id="gundob" class="t44" hidden>Undo last auto-group</button><span class="small" id="gvh" style="align-self:center"></span></div>
+ <details><summary>Bulk actions for the <span id="vis">0</span> shown</summary>
+  <div class="row"><button data-bulk="on">All on</button><button data-bulk="off">All off</button><button id="ckall">Select all shown</button></div>
+  <div class="row"><button id="rck">Check resolution</button><span class="small" id="rckt" style="align-self:center"></span></div>
+  <div class="row"><input id="bg" placeholder="Group for shown channels" style="flex:1;font-size:16px"><button id="bgset">Set</button><button id="bgclr">Clear</button></div>
+  <div class="row"><label class="small" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="pgrp" style="min-height:0"> Use provider categories for ungrouped channels (off: they go in "Other")</label></div>
+  <div class="row"><button id="hints">Apply Dispatcharr groups &amp; numbers</button></div>
+  <div class="row"><button id="rk">Show recording key</button><button id="rkc" hidden>Copy</button></div>
+  <div class="row"><input id="rkv" readonly hidden style="flex:1;font-size:16px" autocomplete="off"></div>
+  <div class="small">Paste the recording key into the Mo Fin source's Token field in Mo-Fin.</div>
+  <div class="small">Bulk actions change only the channels the filters show. Group/number edits apply to channels that are on.</div>
+ </details>
+</header>
+<ul id="sug"></ul><ul id="list"></ul><button id="more">Show more</button>
+<p class="small" id="miss" style="padding:0 12px"></p>
+<div id="bbar"><div class="st" id="bbt"></div><button id="bdel" class="del">🗑 Delete</button><select id="bgrp"></select><select id="blang" aria-label="Set language"></select><button id="boff">Turn off</button><button id="bx">Clear</button></div>
+<div id="anum" class="dlg"><div class="box">
+ <h2>Auto-number</h2>
+ <div class="row"><button data-pre="blocks">Blocks of 100 by group</button><button data-pre="seq">Sequential 1..N</button></div>
+ <div class="small" id="anmode" style="margin-top:6px"></div>
+ <table id="angr"><thead><tr><th>Group (order)</th><th></th><th>Start</th><th>Step</th></tr></thead><tbody></tbody></table>
+ <label class="opt">Sort within each group <select id="ansort" style="flex:1"><option value="current">Current order</option><option value="name">Name A–Z</option><option value="working">Working first (🙂 › ❔ › 🙁)</option></select></label>
+ <label class="opt"><input type="checkbox" id="anskip" checked> Skip turned-off channels</label>
+ <label class="opt"><input type="checkbox" id="anshown"> <span>Only number the <b id="anshn">0</b> channels shown by the filters</span></label>
+ <div id="anprev" class="small">Preview loading…</div>
+ <div class="row" style="margin-top:10px"><button id="anundo" hidden>Undo last renumber</button><span style="flex:1"></span><button id="anx">Cancel</button><button class="pri" id="anok" disabled>Apply</button></div>
+</div></div>
+<div id="agrp" class="dlg"><div class="box">
+ <h2>Auto-group</h2>
+ <div class="small">Suggests a group for each channel from its provider category, the guide's programme categories and its name, and tidies near-duplicate group names (e.g. “Movie” → “Movies”). Spanish/Latino is a language (use the language filter), not a group. Nothing changes until you tap Apply.</div>
+ <label class="opt t44"><input type="radio" name="agm" value="ung" checked> Only channels with no group or “Other” (plus near-duplicate names)</label>
+ <label class="opt t44"><input type="radio" name="agm" value="all"> All channels (rows that would change one of your own groups start unticked)</label>
+ <label class="opt t44"><input type="checkbox" id="agshown"> <span>Only the <b id="agshn">0</b> channels shown by the filters (otherwise: the channels that are on)</span></label>
+ <div id="agsum" class="small" style="margin-top:8px"></div>
+ <div class="row"><button id="agtick" class="t44">Tick all</button><button id="aguntick" class="t44">Untick all</button></div>
+ <div id="agprev" class="small" style="margin-top:8px;max-height:50vh;overflow:auto">Preview loading…</div>
+ <div class="row" style="margin-top:10px"><button id="agundo" class="t44" hidden>Undo last auto-group</button><span style="flex:1"></span><button id="agx" class="t44">Cancel</button><button class="pri t44" id="agok" disabled>Apply</button></div>
+</div></div>
+<div id="sbar"><div class="st" id="sbt"></div><button class="pri" id="sgo">Stack into one channel</button><button id="sx">Cancel</button></div>
+<footer><div class="st" id="st">Loading…</div><button id="revert">Revert</button><button class="pri" id="save">Save</button></footer>
+<script>
+const $=id=>document.getElementById(id);let D,sel={},stk=[],sets={},dirty=false,shown=[],limit=150,pmode=false,picked=[],BL=new Set(),CK=new Set();
+const CH={};function memOf(){const m={};stk.forEach(s=>s.members.forEach(id=>m[id]=s));return m}
+function dn(id){const x=CH[id];return (sel[id]&&sel[id].name)||(x?x.n:id)}
+function hres(id){const x=CH[id];return x&&x.res?parseInt(x.res)||(x.res=='SD'?1:0):0}
+const PN={};
+function ent(id){return sel[id]||(sel[id]={})}
+function tidy(id){const e=sel[id];if(!e)return;if(e.name!==undefined&&!e.name)delete e.name;if(!e.on&&!e.group&&!e.chno&&!e.name&&!e.lang)delete sel[id]}
+const LN={};function chL(x){const e=sel[x.id]||{};return e.lang||x.la||''}
+function stL(st){if(st.lang)return st.lang;for(const id of [st.primary].concat(st.members)){const x=CH[id];if(x&&chL(x))return chL(x)}return ''}
+function lOk(l,f){return !f||(f=='?'?!l:l==f)}
+function ltag(l,man){return l&&(l!='en'||man)?`<span class="tag lt" title="${man?'Language set by you':'Language detected automatically'}">${esc(LN[l]||l)}${man?' ✎':''}</span>`:''}
+function lsel(cur,auto){return `<option value=""${cur?'':' selected'}>Auto (${esc(auto?LN[auto]||auto:'Unknown')})</option>`+(D.langs||[]).map(([c,n])=>`<option value="${c}"${c==cur?' selected':''}>${esc(n)}</option>`).join('')}
+function fg(x){return sets.provider_groups?x.dg:'Other'}
+function chG(x){const e=sel[x.id]||{};return e.group||fg(x)}
+function chN(x){const e=sel[x.id]||{};return e.chno||x.no||''}
+function stP(st){return CH[st.primary]||CH[st.members.find(id=>CH[id])]||null}
+function stG(st){const p=stP(st);return st.group||(p&&(sel[p.id]||{}).group)||(p?fg(p):'Other')}
+function stN(st){const p=stP(st);return st.chno||(p&&((sel[p.id]||{}).chno||p.no))||''}
+function nk(v){const f=parseFloat(v);return isNaN(f)?1e9:f}
+function gv(){const c=$('cat').value,s=$('show').value;return c.startsWith('g:')&&s!='deleted'&&s!='stacks'?c.slice(2):null}
+function myGroups(){const g=new Set();Object.values(sel).forEach(e=>{if(e.group)g.add(e.group)});stk.forEach(s=>{if(s.group)g.add(s.group)});return [...g].sort((a,b)=>a.localeCompare(b))}
+function gsel(cur,ph){return `<option value=""${cur?'':' selected'}>${esc(ph)}${sets.provider_groups?' (provider category)':''}</option>`+myGroups().filter(g=>g!=ph||cur==g).map(g=>`<option value="${esc(g)}"${g==cur?' selected':''}>${esc(g)}</option>`).join('')+'<option value="__new">New group…</option>'}
+function nameOf(id){const st=stk.find(s=>s.id==id);return st?(st.name||id):dn(id)}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function load(){
+ const r=await fetch('pick/api/state',{cache:'no-store'});if(!r.ok){$('st').textContent='Load failed: '+r.status;return}
+ D=await r.json();sel=JSON.parse(JSON.stringify(D.selection||{}));stk=JSON.parse(JSON.stringify(D.stacks||[]));sets=Object.assign({provider_groups:false},D.settings||{});$('pgrp').checked=!!sets.provider_groups;dirty=false;pmode=false;picked=[];CK.clear();BL=new Set((D.blocked||[]).map(b=>b.id));meta();sbar();
+ D.channels.forEach(x=>CH[x.id]=x);(D.langs||[]).forEach(([c,n])=>LN[c]=n);
+ D.providers.forEach(p=>PN[p.prefix]=p.name);const pv=$('prov').value;
+ $('prov').innerHTML='<option value="">All providers</option>'+D.providers.map(p=>`<option value="${p.prefix}">${esc(p.name)} (${p.count})${p.error?' ⚠':''}</option>`).join('');if([...$('prov').options].some(o=>o.value==pv))$('prov').value=pv;
+ cats();render();if(D.res_check&&(D.res_check.pending||D.res_check.current))rckPoll();
+ $('miss').textContent=D.missing.length?`${D.missing.length} selected channel(s) are no longer offered upstream: ${D.missing.slice(0,20).join(', ')}`:'';
+}
+function meta(){$('undob').hidden=!D.undo;$('gundob').hidden=!D.gundo;$('show').querySelector('[value=deleted]').textContent=`Deleted (${(D.blocked||[]).length})`}
+function cats(){const p=$('prov').value,c=new Map(),g=new Map(),cur=$('cat').value,mo=memOf();D.channels.forEach(x=>{if(BL.has(x.id))return;if(!p||x.p==p){const k=x.c||'(none)';c.set(k,(c.get(k)||0)+1);if(mo[x.id])return;const e=sel[x.id]||{},mg=e.group||(e.on?fg(x):'');if(mg)g.set(mg,(g.get(mg)||0)+1)}});
+ stk.forEach(s=>{if(s.group||s.on){const k=stG(s);g.set(k,(g.get(k)||0)+1)}});
+ const o=m=>[...m].sort((a,b)=>a[0].localeCompare(b[0]));
+ $('cat').innerHTML='<option value="">All categories</option>'+(g.size?'<optgroup label="My groups">'+o(g).map(([k,n])=>`<option value="g:${esc(k)}">${esc(k)} (${n})</option>`).join('')+'</optgroup>':'')+'<optgroup label="Provider categories">'+o(c).map(([k,n])=>`<option value="c:${esc(k)}">${esc(k)} (${n})</option>`).join('')+'</optgroup>';
+ if([...$('cat').options].some(x=>x.value==cur))$('cat').value=cur;
+ const lc=new Map(),lv=$('lang').value;let unk=0;D.channels.forEach(x=>{if(BL.has(x.id)||(p&&x.p!=p))return;const l=chL(x);if(l)lc.set(l,(lc.get(l)||0)+1);else unk++});
+ $('lang').innerHTML='<option value="">All languages</option>'+[...lc].sort((a,b)=>b[1]-a[1]).map(([l,n])=>`<option value="${l}">${esc(LN[l]||l)} (${n})</option>`).join('')+`<option value="?">Unknown (${unk})</option>`;
+ if([...$('lang').options].some(x=>x.value==lv))$('lang').value=lv;else if(lv){const l=lv=='?'?'Unknown':(LN[lv]||lv);$('lang').insertAdjacentHTML('beforeend',`<option value="${esc(lv)}">${esc(l)} (0)</option>`);$('lang').value=lv}}
+function catOk(x,c){if(!c)return true;const e=sel[x.id]||{};if(c[0]=='g'){const n=c.slice(2);return e.group==n||(!e.group&&!!e.on&&fg(x)==n)}return (x.c||'(none)')==c.slice(2)}
+function qOk(x,q){const e=sel[x.id]||{};return !q||x.n.toLowerCase().includes(q)||(e.name||'').toLowerCase().includes(q)||(x.c||'').toLowerCase().includes(q)||(e.group||'').toLowerCase().includes(q)}
+function filt(){const q=$('q').value.trim().toLowerCase(),p=$('prov').value,c=$('cat').value,s=$('show').value,L=$('lang').value;
+ if(s=='stacks'||s=='deleted')return [];const G=gv(),mo=G?memOf():{};
+ return D.channels.filter(x=>!BL.has(x.id)&&!(G&&mo[x.id])&&(!p||x.p==p)&&catOk(x,c)&&qOk(x,q)&&lOk(chL(x),L)&&(s=='all'||(s=='broken'?!!(x.rep&&!x.rep.ok):s=='removed'?!!(x.rep&&x.rep.rm):(s=='on')==!!(sel[x.id]&&sel[x.id].on))))}
+function sfilt(){const q=$('q').value.trim().toLowerCase(),p=$('prov').value,c=$('cat').value,s=$('show').value,R=D.stack_reps||{},L=$('lang').value;
+ if(s=='deleted')return [];
+ return stk.filter(st=>{const ms=st.members.map(id=>CH[id]).filter(Boolean),r=sState(st);
+  if(p&&!ms.some(x=>x.p==p))return false;
+  if(!lOk(stL(st),L))return false;
+  if(c&&!(c[0]=='g'?stG(st)==c.slice(2):ms.some(x=>catOk(x,c))))return false;
+  if(q&&!(st.name||'').toLowerCase().includes(q)&&!(st.group||'').toLowerCase().includes(q)&&!ms.some(x=>qOk(x,q)))return false;
+  return s=='all'||s=='stacks'||(s=='on'?st.on:s=='off'?!st.on:s=='broken'?!!(r&&!r.ok):s=='removed'?!!(r&&r.rm):true)})}
+function rp0(r){if(!r)return'';return `<span class="rp${r.ok?'':' bad'}" title="${esc(r.note||'')}">${r.rm?'🖕 Removed from player':r.ok?'🙂':'🙁'} ${esc(r.d)}</span>`}
+function rp(x){return rp0(x.rep)}
+function fe(id){const r=(CH[id]||{}).rep;return !r?'❔':r.rm||!r.ok?'🙁':'🙂'}
+function fcb(id){const r=(CH[id]||{}).rep,c=!r?'':r.ok&&!r.rm?'1':'0',t=r?(r.rm?'Removed from player':r.ok?'Working':'Broken')+' · '+r.d+(r.note?' · '+r.note:''):'Never reported';
+ return `<span class="fc" title="${esc(t)}"><button data-f="1" class="${c=='1'?'cur ok':''}" aria-label="Report working">🙂</button><button data-f="0" class="${c=='0'?'cur bad':''}" aria-label="Report broken">🙁</button></span>`}
+function sState(st){const R=(D.stack_reps||{})[st.id],rs=st.members.map(id=>(CH[id]||{}).rep).filter(Boolean);if(R&&R.rm)return R;if(!rs.length)return R||null;
+ const g=rs.filter(r=>r.ok&&!r.rm),d=(g.length?g:rs).map(r=>r.d).sort().pop();return{ok:g.length>0,d:d,note:`${g.length} of ${st.members.length} members working`}}
+function sfaces(st){const S=sState(st);return `<span class="sf${S&&!S.ok?' bad':''}" title="${esc(st.members.map(id=>fe(id)+' '+dn(id)).join('\n'))}">${st.members.map(fe).join('')}</span>${S&&S.rm?' <span class="rp bad">🖕 Removed</span>':''}`}
+function refreshId(id){document.querySelectorAll('#list > li').forEach(li=>{let h=null,op=li.classList.contains('open');
+ if(li.dataset.id==id&&CH[id])h=row(CH[id]);else if(li.dataset.si!==undefined){const st=sOf(li);if(st&&(st.id==id||st.members.includes(id)))h=srow(st,op)}
+ if(h===null)return;const d=document.createElement('ul');d.innerHTML=h;const n=d.firstElementChild;if(op)n.classList.add('open');li.replaceWith(n)})}
+async function face(id,ok){try{const r=await fetch('report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tvg_id:id,working:ok,name:dn(id),note:'picker'})});
+ if(!r.ok){let m=r.status;try{m=(await r.json()).error||m}catch(e){}throw new Error(m)}
+ if(CH[id])CH[id].rep={ok:ok,d:new Date().toISOString().slice(0,10),note:'picker'};refreshId(id);$('st').textContent=`Reported ${dn(id)} ${ok?'working 🙂':'broken 🙁'}`}catch(e){alert('Report failed: '+e.message)}}
+function qa(cur,ph,opts){const G=gv();return `<div class="qa">${G?'<span class="dh" aria-label="Drag to reorder" title="Drag to reorder">≡</span>':''}${opts.mem?`<span class="small" style="flex:1">Group comes from its stack</span>`:`<select class="gq" aria-label="Group">${gsel(cur,ph)}</select>`}${G?'<button data-a="mu" aria-label="Move up">↑</button><button data-a="md" aria-label="Move down">↓</button>':''}${opts.st?'':'<button data-a="del" class="del" aria-label="Delete permanently" title="Delete permanently">🗑</button>'}</div>`}
+function ckb(id){return id?`<label class="ck"><input type="checkbox" class="sel"${CK.has(id)?' checked':''} aria-label="Select"></label>`:''}
+function row(x){const e=sel[x.id]||{},ms=memOf()[x.id];return `<li data-id="${esc(x.id)}"${picked.includes(x.id)?' class="pk"':CK.has(x.id)?' class="ckd"':''}><div class="ch">${ckb(x.id)}<img loading="lazy" src="${esc(x.l)}" alt="" onerror="this.style.visibility='hidden'"><div class="nm"><b>${esc(e.name||x.n)}${e.name?`<i>${esc(x.n)}</i>`:''}</b><span>${ltag(chL(x),!!e.lang)}${x.res?`<span class="tag">${esc(x.res)}</span> `:''}${rp(x)} ${esc(e.group||fg(x))}${e.chno?' · #'+esc(e.chno):x.no?' · '+esc(x.no):''}${ms?`<span class="tag">in stack: ${esc(ms.name)}</span>`:''}${x.g?'':'<span class="tag">no guide</span>'}${x.drm?'<span class="tag">DRM</span>':''}</span></div>${fcb(x.id)}<label class="sw"><input type="checkbox" ${e.on?'checked':''}><i></i></label></div>${qa(e.group||'',fg(x),{mem:!!ms})}<div class="ed"><input class="rn" maxlength="80" placeholder="Name: ${esc(x.n)}" value="${esc(e.name||'')}"><input class="gr" placeholder="${esc(fg(x))}" value="${esc(e.group||'')}"><input class="no" inputmode="decimal" placeholder="#${esc(x.no)}" value="${esc(e.chno||'')}"><label>Language <select class="lq">${lsel(e.lang||'',x.la||'')}</select></label><button class="tb" data-t="1">▶ Test</button></div></li>`}
+function srow(st,open){const ms=st.members,pr=CH[st.primary]||CH[ms[0]]||{},best=ms.map(id=>CH[id]).filter(x=>x&&x.res).sort((a,b)=>hres(b.id)-hres(a.id))[0];
+ const opt=(v,t,cur)=>`<option value="${esc(v)}"${v==cur?' selected':''}>${esc(t)}</option>`,lab=id=>{const x=CH[id];return x?`${PN[x.p]||x.p} · ${dn(id)}${x.res?' ['+x.res+']':''}`:id+' (gone)'};
+ const ph=(sel[st.primary]||{}).group||(pr.id?fg(pr):'Other');
+ return `<li class="stk${open?' open':''}${CK.has(st.id)?' ckd':''}" data-sid="${esc(st.id||'')}" data-si="${stk.indexOf(st)}"><div class="ch">${ckb(st.id)}<img loading="lazy" src="${esc(pr.l||'')}" alt="" onerror="this.style.visibility='hidden'"><div class="nm"><b>${esc(st.name||dn(ms[0]))}</b><span><span class="tag">Stack ×${ms.length}</span>${ltag(stL(st),!!st.lang)} ${(D.stack_res||{})[st.id]?`<span class="tag">${esc(D.stack_res[st.id])}</span> `:best?`<span class="tag">${esc(best.res)}</span> `:''}${sfaces(st)} ${esc(st.group||(sel[st.primary]||{}).group||(pr.id?fg(pr):'Other'))}${st.chno?' · #'+esc(st.chno):''}</span></div><label class="sw"><input type="checkbox" ${st.on?'checked':''}><i></i></label></div>${qa(st.group||'',ph,{st:1})}
+ <div class="ed"><input class="rn" maxlength="80" placeholder="Stack name" value="${esc(st.name||'')}"><input class="gr" placeholder="Group (default: guide source's)" value="${esc(st.group||'')}"><input class="no" inputmode="decimal" placeholder="#" value="${esc(st.chno||'')}">
+ <div class="small" style="width:100%">Plays the first member that starts, top to bottom:</div>
+ ${ms.map((id,i)=>`<div class="mem" data-m="${esc(id)}"><span>${i+1}. ${fe(id)} ${esc(lab(id))}</span><div class="mb"><button class="tb" data-t="m" title="Play only this member">▶ Test</button>${fcb(id)}<button data-a="up"${i?'':' disabled'}>↑</button><button data-a="dn"${i<ms.length-1?'':' disabled'}>↓</button><button data-a="rm" title="Take out of the stack">✕</button><button data-a="mdel" title="Delete permanently">🗑</button></div></div>`).join('')}
+ <label>Language <select class="lq">${lsel(st.lang||'',stL(Object.assign({},st,{lang:''})))}</select></label>
+ <label>Play from <select class="sp">${ms.map(id=>opt(id,lab(id),st.primary)).join('')}</select></label>
+ <label>Record from <select class="sr">${opt('auto-lowest','Lowest resolution (auto)',st.record)}${ms.map(id=>opt(id,lab(id),st.record)).join('')}</select></label>
+ <button class="tb" data-t="1">▶ Test</button> <button data-a="unstack">Unstack</button></div></li>`}
+function render(){plClose();if($('show').value=='deleted'){renderDel();return}
+ shown=filt();const ss=sfilt(),G=gv();$('vis').textContent=shown.length;let h;
+ if(G){const it=ss.map(st=>({k:stN(st),n:(st.name||'').toLowerCase(),h:()=>srow(st)})).concat(shown.map(x=>({k:chN(x),n:dn(x.id).toLowerCase(),h:()=>row(x)})));
+  it.sort((a,b)=>nk(a.k)-nk(b.k)||a.n.localeCompare(b.n));h=it.map(i=>i.h()).join('');$('more').style.display='none'}
+ else{h=ss.map(st=>srow(st)).join('')+shown.slice(0,limit).map(row).join('');$('more').style.display=shown.length>limit?'':'none'}
+ $('list').innerHTML=h;$('gvh').textContent=G?`Drag ≡ or tap ↑↓ to reorder “${G}” (it keeps its own numbers)`:'Pick one of My groups to reorder it';stat();bbar()}
+function renderDel(){shown=[];const q=$('q').value.trim().toLowerCase(),p=$('prov').value,all=D.blocked||[],B=all.filter(b=>(!p||b.src==p)&&(!q||b.name.toLowerCase().includes(q)||b.id.toLowerCase().includes(q)));
+ $('vis').textContent=0;$('more').style.display='none';$('gvh').textContent='';
+ $('list').innerHTML=(B.length?`<li class="dl"><div class="nm"><b>${B.length} deleted channel${B.length==1?'':'s'}</b><span class="small">Kept out of the lineup, guide and lists, even when a provider refreshes.</span></div><button data-r="all">Restore all</button></li>`:'<li class="small">No deleted channels'+(all.length?' match the filters':'')+'.</li>')+
+  B.map(b=>`<li class="dl" data-b="${esc(b.id)}"><img loading="lazy" src="${esc(b.l)}" alt="" onerror="this.style.visibility='hidden'"><div class="nm"><b>${esc(b.name)}</b><span class="small">${esc(PN[b.src]||b.src)} · deleted ${esc((b.at||'').slice(0,10))}${b.stack?' · was in a stack':''}${b.gone?' · no longer offered':''}</span></div><button data-r="1">Restore</button></li>`).join('');stat();bbar()}
+function stat(){const mo=memOf(),by={};let on=0;for(const[k,e]of Object.entries(sel))if(e.on&&!mo[k]){on++;const p=k.split('-')[0];by[p]=(by[p]||0)+1}
+ const so=stk.filter(s=>s.on).length;on+=so;if(stk.length)by.Stacks=so;
+ $('sum').textContent=`${on} on`;$('st').textContent=(dirty?'Unsaved · ':'')+Object.entries(by).map(([p,n])=>`${PN[p]||p} ${n}`).join(' · ')}
+function mark(){dirty=true;stat()}
+function sOf(li){return stk[+li.dataset.si]}
+function reS(li){const st=sOf(li);li.outerHTML=srow(st,true)}
+$('list').addEventListener('change',ev=>{const li=ev.target.closest('li');if(!li)return;const t0=ev.target;
+ if(t0.classList.contains('sel')){const id=li.dataset.sid||li.dataset.id;if(t0.checked)CK.add(id);else CK.delete(id);li.classList.toggle('ckd',t0.checked);bbar();return}
+ if(t0.classList.contains('gq')){const g=askGroup(t0.value);if(g===null){render();return}const st=li.dataset.si!==undefined?sOf(li):null;
+  if(st&&!st.id){if(g)st.group=g;else delete st.group;mark();cats();render();return}const id=st?st.id:li.dataset.id;
+  op({op:'group',ids:[id],group:g},()=>`Moved ${nameOf(id)} to ${g||'no group'}`);return}
+ if(li.dataset.si!==undefined){const st=sOf(li),t=ev.target;if(t.type=='checkbox')st.on=t.checked;else if(t.classList.contains('rn'))st.name=t.value.trim().slice(0,80);else if(t.classList.contains('gr')){st.group=t.value.trim();if(!st.group)delete st.group}else if(t.classList.contains('no')){st.chno=t.value.trim();if(!st.chno)delete st.chno}else if(t.classList.contains('lq')){if(t.value)st.lang=t.value;else delete st.lang;cats()}else if(t.classList.contains('sp')){st.primary=t.value;const i=st.members.indexOf(t.value);if(i>0){st.members.splice(i,1);st.members.unshift(t.value)}}else if(t.classList.contains('sr'))st.record=t.value;
+  mark();if(t.type!='checkbox')reS(li);return}
+ const id=li.dataset.id,e=ent(id);
+ if(ev.target.type=='checkbox')e.on=ev.target.checked;else if(ev.target.classList.contains('gr'))e.group=ev.target.value.trim();else if(ev.target.classList.contains('no'))e.chno=ev.target.value.trim();else if(ev.target.classList.contains('rn'))e.name=ev.target.value.trim().slice(0,80);else if(ev.target.classList.contains('lq')){if(ev.target.value)e.lang=ev.target.value;else delete e.lang}
+ tidy(id);if(ev.target.classList.contains('lq'))cats();mark();const x=D.channels.find(c=>c.id==id);if(x&&!ev.target.type.startsWith('check'))li.outerHTML=row(x).replace('<li ','<li class="open" ')});
+$('list').addEventListener('click',ev=>{const li=ev.target.closest('li');if(!li)return;
+ if(li.id=='plli'){plClick(ev);return}
+ if(li.classList.contains('dl')){const rb=ev.target.closest('button[data-r]');if(!rb)return;
+  if(rb.dataset.r=='all'){const vis=[...$('list').querySelectorAll('li[data-b]')].map(l=>l.dataset.b),tot=(D.blocked||[]).length;
+   if(!confirm(`Restore ${vis.length==tot?'all '+tot:vis.length+' shown'} deleted channel(s)? Former stack members go back into their stack, or come back turned off if the stack is gone.`))return;
+   op(vis.length==tot?{op:'restore',all:true}:{op:'restore',ids:vis},j=>`Restored ${j.restored.length}`)}
+  else{const id=li.dataset.b,b0=(D.blocked||[]).find(b=>b.id==id);op({op:'restore',ids:[id]},()=>`Restored ${b0?b0.name:id}${b0&&b0.stack?' (back in its stack, or turned off if the stack is gone)':''}`)}return}
+ if(ev.target.closest('.ck')||ev.target.closest('.qa select')||ev.target.closest('.dh'))return;
+ const qb=ev.target.closest('.qa button');if(qb){ev.stopPropagation();const id=li.dataset.si!==undefined?li.dataset.sid:li.dataset.id;if(qb.dataset.a=='del')delIds([id]);else moveBy(id,qb.dataset.a=='mu'?-1:1);return}
+ if(ev.target.closest('.qa'))return;
+ const fb=ev.target.closest('button[data-f]');if(fb){ev.stopPropagation();const mm=fb.closest('.mem'),id=mm?mm.dataset.m:li.dataset.id;if(id)face(id,fb.dataset.f=='1');return}
+ const mt=ev.target.closest('button[data-t="m"]');if(mt){ev.stopPropagation();plOpen(li,mt.closest('.mem').dataset.m,null);return}
+ if(ev.target.closest('button[data-t]')){ev.stopPropagation();const st=li.dataset.si!==undefined?sOf(li):null;if(st&&!st.id){alert('Save first, then test the stack.');return}plOpen(li,st?st.id:li.dataset.id,st);return}
+ const b=ev.target.closest('button[data-a]');
+ if(b&&li.dataset.si!==undefined){const st=sOf(li),a=b.dataset.a;if(a=='unstack'){if(!confirm('Unstack "'+(st.name||'')+'"? Its channels go back to being separate (each keeps its own on/off).'))return;stk.splice(stk.indexOf(st),1);mark();render();return}
+  const m=b.closest('.mem').dataset.m,i=st.members.indexOf(m);if(a=='mdel'){delIds([m]);return}if(a=='up'&&i>0)st.members.splice(i-1,0,st.members.splice(i,1)[0]);else if(a=='dn'&&i<st.members.length-1)st.members.splice(i+1,0,st.members.splice(i,1)[0]);
+  else if(a=='rm'){if(st.members.length<=2){if(!confirm('A stack needs 2 channels. Unstack it?'))return;stk.splice(stk.indexOf(st),1);mark();render();return}st.members.splice(i,1);if(st.primary==m)st.primary=st.members[0];if(st.record==m)st.record=st.members[0]}
+  mark();reS(li);return}
+ if(ev.target.closest('.sw')||ev.target.closest('.ed'))return;
+ if(pmode&&li.dataset.id){const id=li.dataset.id;if(memOf()[id]){alert('Already in stack "'+memOf()[id].name+'". Unstack it or take it out first.');return}const k=picked.indexOf(id);if(k<0)picked.push(id);else picked.splice(k,1);li.classList.toggle('pk',k<0);sbar();return}
+ li.classList.toggle('open')});
+function sbar(){bbar();$('sbar').classList.toggle('on',pmode);$('smode').textContent=pmode?'Stop stacking':'Stack channels…';$('sbt').textContent=picked.length?`${picked.length} picked (play order): ${picked.map(dn).join(' → ')}`:'Tap channels in the order they should be tried'}
+function mkStack(ids,name){const st={name:name||dn(ids[0]),members:ids.slice(),primary:ids[0],record:ids[0],on:true};stk.push(st);mark();return st}
+$('smode').onclick=()=>{pmode=!pmode;picked=[];sbar();render()};$('pgrp').onchange=()=>{sets.provider_groups=$('pgrp').checked;mark();render()};
+$('sx').onclick=()=>{pmode=false;picked=[];sbar();render()};
+$('sgo').onclick=()=>{if(picked.length<2){alert('Pick at least 2 channels');return}const n=prompt('Name for the stacked channel',dn(picked[0]));if(n===null)return;mkStack(picked,n.trim().slice(0,80));pmode=false;picked=[];sbar();$('show').value='stacks';render();$('st').textContent='Stack created (unsaved) · tap it to reorder, then Save'};
+$('sugb').onclick=()=>{const mo=memOf(),g=new Map(),norm=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(),PO=D.providers.map(p=>p.prefix);
+ D.channels.forEach(x=>{if(!(sel[x.id]&&sel[x.id].on)||mo[x.id])return;const k=norm(dn(x.id));if(!k)return;if(!g.has(k))g.set(k,[]);g.get(k).push(x)});
+ const sug=[...g.values()].filter(a=>new Set(a.map(x=>x.p)).size>1).map(a=>a.sort((u,v)=>PO.indexOf(u.p)-PO.indexOf(v.p)));
+ $('sug').innerHTML=sug.length?sug.map((a,i)=>`<li data-g="${i}"><span><b>${esc(dn(a[0].id))}</b> — ${a.map(x=>esc(PN[x.p]||x.p)).join(', ')}</span><button>Stack</button></li>`).join('')+'<li><span class="small">Suggestions are channels that are on and share a name across providers.</span><button id="sugx">Hide</button></li>':'<li><span class="small">No same-name channels to stack.</span><button id="sugx">Hide</button></li>';
+ $('sug').onclick=ev=>{const b=ev.target.closest('button');if(!b)return;if(b.id=='sugx'){$('sug').innerHTML='';return}const li=b.closest('li');mkStack(sug[+li.dataset.g].map(x=>x.id));li.remove();render()}};
+document.querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>{const on=b.dataset.bulk=='on';if(shown.length>300&&!confirm(`Turn ${on?'on':'off'} ${shown.length} channels?`))return;shown.forEach(x=>{ent(x.id).on=on;tidy(x.id)});mark();render()});
+$('bgset').onclick=()=>{const g=$('bg').value.trim();if(!g)return;let n=0;shown.forEach(x=>{if(sel[x.id]&&sel[x.id].on){sel[x.id].group=g;n++}});mark();cats();render();$('st').textContent=`Group set on ${n} channels (unsaved)`};
+$('bgclr').onclick=()=>{shown.forEach(x=>{if(sel[x.id]){delete sel[x.id].group;tidy(x.id)}});mark();render()};
+$('hints').onclick=()=>{const h=D.hints||{},ids=Object.keys(h).filter(id=>!BL.has(id));if(!ids.length){alert('No Dispatcharr data saved.');return}
+ if(!confirm(`Copy Dispatcharr group and channel number onto ${ids.length} channels (turns them on)?`))return;ids.forEach(id=>{const e=ent(id);e.on=true;if(h[id].group)e.group=h[id].group;if(h[id].chno)e.chno=h[id].chno});mark();render()};
+['q','cat','show','lang'].forEach(id=>$(id).addEventListener('input',()=>{limit=150;render()}));
+$('prov').onchange=()=>{limit=150;cats();render()};$('more').onclick=()=>{limit+=300;render()};
+$('revert').onclick=()=>{if(!dirty||confirm('Discard unsaved changes?'))load()};
+$('save').onclick=()=>doSave();
+async function doSave(){$('save').disabled=true;try{const r=await fetch('pick/api/save',{method:'POST',headers:{'Content-Type':'application/json','X-Mofin-Pick':'1'},body:JSON.stringify({channels:sel,stacks:stk,settings:sets})});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(r.status);if(j.stacks){stk=j.stacks;D.stacks=JSON.parse(JSON.stringify(j.stacks))}dirty=false;render();$('st').textContent=`Saved · ${j.on} on · Mo-Fin picks it up on its next refresh`;return true}catch(e){$('st').textContent='Save failed: '+e.message;return false}finally{$('save').disabled=false}}
+// --- Instant edits: delete / restore / group / turn off / auto-number / reorder (saved at once) ---
+function askGroup(v){if(v!='__new')return v=='__none'?'':v;const n=prompt('New group name');if(n===null)return null;const g=n.trim().replace(/["\u0000-\u001f]/g,'').slice(0,60);return g||null}
+async function op(body,okMsg,clr){
+ if(!body.dry&&dirty){if(!confirm('This change is saved right away. Save your other unsaved changes with it?'))return null;if(!await doSave())return null}
+ if(!body.dry)$('st').textContent='Saving…';
+ try{const r=await fetch('pick/api/edit',{method:'POST',headers:{'Content-Type':'application/json','X-Mofin-Pick':'1'},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({error:'HTTP '+r.status}));if(body.dry){j._status=r.status;return j}
+  if(!r.ok){$('st').textContent='Not saved: '+(j.error||r.status);alert('Not saved: '+(j.error||r.status));render();return null}
+  if(clr)CK.clear();adopt(j.state);$('st').textContent=(okMsg?okMsg(j):'Saved')+` · ${j.on} on · saved`;return j}
+ catch(e){$('st').textContent='Failed: '+e.message;render();return null}}
+function adopt(S){const y=scrollY;Object.assign(D,{selection:S.selection,stacks:S.stacks,blocked:S.blocked,undo:S.undo,gundo:S.gundo,group_order:S.group_order,saved_at:S.saved_at});
+ sel=JSON.parse(JSON.stringify(S.selection||{}));stk=JSON.parse(JSON.stringify(S.stacks||[]));sets=Object.assign({provider_groups:false},S.settings||{});dirty=false;
+ BL=new Set((S.blocked||[]).map(b=>b.id));[...CK].forEach(i=>{if(BL.has(i)||(i.startsWith('stack-')&&!stk.some(s=>s.id==i)))CK.delete(i)});meta();cats();render();scrollTo(0,y)}
+function delIds(ids){ids=ids.filter(Boolean);if(!ids.length)return;const byS={};stk.forEach(s=>byS[s.id]=s);let msg;
+ if(ids.length==1&&!byS[ids[0]])msg=`Delete ${dn(ids[0])} permanently? It won't come back when the provider refreshes.`;
+ else{const ns=ids.map(i=>byS[i]?`${byS[i].name||i} (stack: all ${byS[i].members.length} of its channels)`:dn(i));
+  msg=`Delete ${ids.length==1?ns[0]:ids.length+' channels'} permanently? ${ids.length==1?"It won't":"They won't"} come back when the provider refreshes.\n\n${ns.slice(0,15).join('\n')}${ns.length>15?'\n…':''}`}
+ if(!confirm(msg))return;op({op:'delete',ids},j=>`Deleted ${j.deleted.length} permanently (Show → Deleted to restore)`)}
+function curOrder(){return [...$('list').children].filter(l=>l.dataset.id!==undefined||l.dataset.sid!==undefined).map(l=>l.dataset.sid!==undefined?l.dataset.sid:l.dataset.id)}
+function reorder(order){const G=gv();if(!G)return;if(order.some(i=>!i)){alert('Save first, then reorder (a new stack has no id yet).');render();return}
+ op({op:'reorder',group:G,order},j=>`Reordered “${G}”`)}
+function moveBy(id,d){const o=curOrder(),i=o.indexOf(id),k=i+d;if(i<0||k<0||k>=o.length)return;o.splice(k,0,o.splice(i,1)[0]);reorder(o)}
+let DR=null;
+$('list').addEventListener('pointerdown',ev=>{const h=ev.target.closest('.dh');if(!h)return;ev.preventDefault();const li=h.closest('li');DR={li,o:curOrder().join('|')};li.classList.add('drag');document.body.classList.add('drg');getSelection().removeAllRanges();try{h.setPointerCapture(ev.pointerId)}catch(e){}});
+document.addEventListener('pointermove',ev=>{if(!DR)return;ev.preventDefault();const y=ev.clientY,L=$('list');if(y<140)scrollBy(0,-14);else if(y>innerHeight-160)scrollBy(0,14);
+ let tgt=null;for(const l of L.children){if(l===DR.li||(l.dataset.id===undefined&&l.dataset.sid===undefined))continue;const r=l.getBoundingClientRect();if(y<r.top+r.height/2){tgt=l;break}}
+ if(tgt!==DR.li.nextElementSibling&&tgt!==DR.li)L.insertBefore(DR.li,tgt)},{passive:false});
+function dragEnd(){if(!DR)return;const d=DR;DR=null;d.li.classList.remove('drag');document.body.classList.remove('drg');const o=curOrder();if(o.join('|')!=d.o)reorder(o)}
+document.addEventListener('pointerup',dragEnd);document.addEventListener('pointercancel',dragEnd);
+function bbar(){const n=CK.size,on=n>0&&!pmode;$('bbar').classList.toggle('on',on);document.body.style.paddingBottom=on?'calc(190px + env(safe-area-inset-bottom))':'';if(!on)return;$('bbt').textContent=`${n} selected`;
+ $('bgrp').innerHTML='<option value="">Move to group…</option>'+myGroups().map(g=>`<option value="${esc(g)}">${esc(g)}</option>`).join('')+`<option value="__none">No group (${sets.provider_groups?'provider category':'Other'})</option><option value="__new">New group…</option>`;
+ $('blang').innerHTML='<option value="">Set language…</option>'+(D.langs||[]).map(([c,n])=>`<option value="${c}">${esc(n)}</option>`).join('')+'<option value="__auto">Auto-detect (clear)</option>'}
+$('blang').onchange=()=>{const v=$('blang').value;if(!v)return;const ids=[...CK].filter(Boolean),l=v=='__auto'?'':v;
+ op({op:'lang',ids,lang:l},j=>`Language ${l?'set to '+(LN[l]||l):'back to auto'} on ${j.changed}`,1).then(j=>{if(!j)bbar()})};
+$('bx').onclick=()=>{CK.clear();render()};
+$('bdel').onclick=()=>delIds([...CK]);
+$('boff').onclick=()=>{const ids=[...CK];op({op:'off',ids},j=>`Turned off ${j.off}`,1)};
+$('bgrp').onchange=()=>{const v=$('bgrp').value;if(!v)return;const g=askGroup(v);if(g===null){bbar();return}const ids=[...CK].filter(Boolean);
+ op({op:'group',ids,group:g},j=>`Moved ${j.moved} to ${g||'no group'}`,1).then(j=>{if(!j)bbar()})};
+$('ckall').onclick=()=>{const ids=shown.map(x=>x.id).concat(sfilt().map(s=>s.id).filter(Boolean));if(ids.length>300&&!confirm(`Select ${ids.length} channels?`))return;ids.forEach(i=>CK.add(i));render()};
+// --- Auto-number dialog ---
+let AN=null,ANT=null;
+function anScope(){const mo=memOf();return shown.filter(x=>!mo[x.id]&&sel[x.id]&&(sel[x.id].on||sel[x.id].group)).map(x=>x.id).concat(sfilt().map(s=>s.id).filter(Boolean))}
+function anPlan(){const p={mode:AN.mode,order:AN.order,groups:AN.groups,sort:$('ansort').value,skip_off:$('anskip').checked};if($('anshown').checked)p.ids=anScope();return p}
+async function anOpen(){if(dirty){if(!confirm('Auto-number works on the saved lineup. Save your unsaved changes first?'))return;if(!await doSave())return}
+ AN={mode:'blocks',order:(D.group_order||[]).slice(),groups:{},res:null};$('anshn').textContent=anScope().length;$('anum').classList.add('on');document.body.style.overflow='hidden';$('anprev').textContent='Preview loading…';anPrev()}
+function anClose(){$('anum').classList.remove('on');document.body.style.overflow='';AN=null}
+function anPrev(){clearTimeout(ANT);$('anok').disabled=true;ANT=setTimeout(async()=>{if(!AN)return;const j=await op({op:'renumber',plan:anPlan(),dry:true});if(!AN)return;
+ if(!j||!j.groups){$('anprev').textContent='Preview failed: '+((j&&j.error)||'');return}
+ AN.res=j;AN.order=j.groups.map(g=>g.name);j.groups.forEach(g=>{const c=AN.groups[g.name]=AN.groups[g.name]||{};c.step=g.step});anDraw()},200)}
+function anDraw(){const j=AN.res,cf=j.conflicts||[],M={blocks:'Blocks of 100 by group: each group starts on the next free hundred; a group with more than 100 channels runs on and the next group starts at the hundred after it.',seq:'Sequential 1..N, group after group in this order.',custom:'Custom starts (a blank start continues right after the previous group).'};
+ $('anmode').textContent=M[AN.mode];
+ $('angr').tBodies[0].innerHTML=j.groups.map((g,i)=>`<tr data-g="${esc(g.name)}"><td class="gn">${esc(g.name)} <span class="small">${g.count} · ${g.count?g.start+'–'+g.last:''}</span></td><td style="white-space:nowrap"><button data-m="-1"${i?'':' disabled'} aria-label="Up">↑</button><button data-m="1"${i<j.groups.length-1?'':' disabled'} aria-label="Down">↓</button></td><td><input class="as" inputmode="numeric" value="${AN.mode=='custom'?esc(AN.groups[g.name].start??''):g.start}" placeholder="${g.start}"></td><td><input class="ap" inputmode="numeric" value="${g.step}"></td></tr>`).join('');
+ $('anprev').innerHTML=(cf.length?`<p class="bad">⚠ ${cf.length} duplicate number${cf.length==1?'':'s'}, so Apply is off. Change the starts: ${cf.slice(0,8).map(c=>`#${esc(c.no)} ${c.names.map(esc).join(' / ')}`).join('; ')}</p>`:`<p>${j.rows.length} channels (stacks count as one) · ${j.changed} get a new number · no duplicates</p>`)+
+  `<table><thead><tr><th>Channel</th><th>Group</th><th>Old → New</th></tr></thead><tbody>${j.rows.slice(0,600).map(r=>`<tr class="${parseFloat(r.old)!==parseFloat(r.new)?'chg':''}"><td>${r.kind=='stack'?'▦ ':''}${esc(r.name)}${r.on?'':' <span class="small">(off)</span>'}</td><td>${esc(r.group)}</td><td>${esc(r.old||'–')} → ${esc(r.new)}</td></tr>`).join('')}</tbody></table>${j.rows.length>600?'<p>… first 600 shown</p>':''}`;
+ $('anok').disabled=!!cf.length||!j.rows.length;$('anundo').hidden=!D.undo}
+$('anb').onclick=anOpen;$('anx').onclick=anClose;
+document.querySelectorAll('[data-pre]').forEach(b=>b.onclick=()=>{if(!AN)return;AN.mode=b.dataset.pre;Object.values(AN.groups).forEach(c=>delete c.start);anPrev()});
+['ansort','anskip','anshown'].forEach(id=>$(id).onchange=()=>{if(AN)anPrev()});
+$('angr').addEventListener('change',ev=>{if(!AN||!AN.res)return;const tr=ev.target.closest('tr'),g=tr.dataset.g,c=AN.groups[g]=AN.groups[g]||{},v=ev.target.value.trim();
+ if(ev.target.classList.contains('ap'))c.step=Math.max(1,parseInt(v)||1);
+ else{if(AN.mode!='custom'){AN.mode='custom';AN.res.groups.forEach(x=>(AN.groups[x.name]=AN.groups[x.name]||{}).start=x.start)}c.start=v===''?'':Math.max(1,parseInt(v)||1)}anPrev()});
+$('angr').addEventListener('click',ev=>{const b=ev.target.closest('button[data-m]');if(!b||!AN)return;const g=b.closest('tr').dataset.g,o=AN.order,i=o.indexOf(g),k=i+(+b.dataset.m);if(k<0||k>=o.length)return;o.splice(k,0,o.splice(i,1)[0]);anPrev()});
+$('anok').onclick=async()=>{if(!AN)return;$('anok').disabled=true;const j=await op({op:'renumber',plan:anPlan()},j=>`Renumbered ${j.rows.length} channels (${j.changed} changed) · “Undo last renumber” puts them back`);if(j)anClose();else anPrev()};
+async function undoRn(){if(!D.undo)return;if(!confirm(`Undo “${D.undo.label}” from ${new Date(D.undo.at).toLocaleString()}? ${D.undo.n} numbers go back to what they were.`))return;
+ const j=await op({op:'undo_renumber'},j=>`Undid the last renumber (${j.undone} numbers restored)`);if(j&&AN)anPrev()}
+$('undob').onclick=undoRn;$('anundo').onclick=undoRn;
+// --- Auto-group dialog ---
+let AG=null,AGT=null;const AGMAX=500;
+function agScope(){const mo=memOf();return shown.filter(x=>!mo[x.id]).map(x=>x.id).concat(sfilt().map(s=>s.id).filter(Boolean))}
+async function agOpen(){if(dirty){if(!confirm('Auto-group works on the saved lineup. Save your unsaved changes first?'))return;if(!await doSave())return}
+ AG={res:null};$('agshn').textContent=agScope().length;$('agrp').classList.add('on');document.body.style.overflow='hidden';agPrev()}
+function agClose(){$('agrp').classList.remove('on');document.body.style.overflow='';AG=null}
+function agPrev(){clearTimeout(AGT);$('agok').disabled=true;$('agprev').textContent='Preview loading…';AGT=setTimeout(async()=>{if(!AG)return;
+ const ung=document.querySelector('input[name=agm]:checked').value=='ung',b={op:'autogroup',dry:true,only_ungrouped:ung,scope:'lineup'};
+ if($('agshown').checked){b.scope='ids';b.ids=agScope().slice(0,3000)}
+ const j=await op(b);if(!AG)return;if(!j||!j.rows){$('agprev').textContent='Preview failed: '+((j&&j.error)||'');return}
+ j.rows=j.rows.slice(0,AGMAX);AG.res=j;agDraw()},150)}
+function agSum(){const j=AG.res,c={};let n=0;j.rows.forEach(r=>{if(r.checked&&r.sug){c[r.sug]=(c[r.sug]||0)+1;n++}});
+ const m=Object.entries(j.merge||{});
+ $('agsum').innerHTML=`<b>${n}</b> of ${j.rows.length} rows ticked${n?': '+Object.entries(c).sort((a,b)=>b[1]-a[1]).map(([g,k])=>`${esc(g)} ${k}`).join(' · '):''}${j.none?` · ${j.none} with no suggestion (pick one in its row)`:''}${m.length?`<br>Tidies names: ${m.map(([a,b])=>`“${esc(a)}” → “${esc(b)}”`).join(', ')}`:''}`;
+ $('agok').disabled=!n;$('agok').textContent=n?`Apply ${n}`:'Apply';$('agundo').hidden=!D.gundo}
+function agDraw(){const j=AG.res,O=j.options||[];
+ if(!j.rows.length){$('agprev').innerHTML='<p>Nothing to suggest — everything in this scope already has a group.</p>';agSum();return}
+ $('agprev').innerHTML=`<table><thead><tr><th style="width:48px"></th><th>Channel</th><th style="width:26%">Now</th><th style="width:34%">Suggested</th></tr></thead><tbody>${j.rows.map((r,i)=>`<tr data-i="${i}"><td><label class="ck"><input type="checkbox"${r.checked&&r.sug?' checked':''} aria-label="Apply to ${esc(r.name)}"></label></td><td>${r.kind=='stack'?'▦ ':''}${esc(r.name)} ${ltag(r.lang,false)}<span class="why">${esc(r.why||'')}</span></td><td>${esc(r.cur||'–')}</td><td><select aria-label="Group for ${esc(r.name)}">${r.sug?'':'<option value="">— pick —</option>'}${(O.includes(r.sug)||!r.sug?O:[r.sug].concat(O)).map(g=>`<option${g==r.sug?' selected':''}>${esc(g)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>${AG.res.rows.length>=AGMAX?`<p>Only the first ${AGMAX} are shown and applied — run Auto-group again for the rest.</p>`:''}`;
+ agSum()}
+$('agprev').addEventListener('change',ev=>{if(!AG||!AG.res)return;const tr=ev.target.closest('tr[data-i]');if(!tr)return;const r=AG.res.rows[+tr.dataset.i];
+ if(ev.target.tagName=='SELECT'){r.sug=ev.target.value;r.checked=!!r.sug;tr.querySelector('input[type=checkbox]').checked=r.checked}else{r.checked=ev.target.checked&&!!r.sug;ev.target.checked=r.checked}agSum()});
+function agAll(v){if(!AG||!AG.res)return;AG.res.rows.forEach(r=>r.checked=v&&!!r.sug);agDraw()}
+$('agtick').onclick=()=>agAll(true);$('aguntick').onclick=()=>agAll(false);
+document.querySelectorAll('input[name=agm]').forEach(x=>x.onchange=()=>{if(AG)agPrev()});$('agshown').onchange=()=>{if(AG)agPrev()};
+$('agb').onclick=agOpen;$('agx').onclick=agClose;
+$('agok').onclick=async()=>{if(!AG||!AG.res)return;const assign={};AG.res.rows.forEach(r=>{if(r.checked&&r.sug&&r.sug!=r.cur)assign[r.id]=r.sug});
+ if(!Object.keys(assign).length){alert('Nothing ticked changes a group.');return}$('agok').disabled=true;
+ const j=await op({op:'autogroup',assign},j=>`Auto-grouped ${j.moved} · “Undo last auto-group” puts them back`);if(j)agClose();else agPrev()};
+async function undoAg(){if(!D.gundo)return;if(!confirm(`Undo “${D.gundo.label}” from ${new Date(D.gundo.at).toLocaleString()}? ${D.gundo.n} channels go back to the group they had.`))return;
+ const j=await op({op:'undo_autogroup'},j=>`Undid the last auto-group (${j.undone} restored)`);if(j&&AG)agPrev()}
+$('gundob').onclick=undoAg;$('agundo').onclick=undoAg;
+// --- ▶ Test player -------------------------------------------------------------
+let HLS=null,PL=null;
+function rlab(h){return h>=2000?'2160p':h>=1400?'1440p':h>=1000?'1080p':h>=700?'720p':h>=470?'480p':'SD'}
+function loadHls(){if(window.Hls)return Promise.resolve(window.Hls);return new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';sc.onload=()=>ok(window.Hls);sc.onerror=()=>no(new Error('could not load hls.js'));document.head.appendChild(sc)})}
+function plClose(){if(!PL)return;clearTimeout(PL.t);if(PL.hls)PL.hls.destroy();const v=PL.li.querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load()}PL.li.remove();PL=null}
+function plInfo(){if(!PL)return;const m=PL.member?` · playing ${PN[(CH[PL.member]||{}).p]||''} ${CH[PL.member]?'· '+esc(dn(PL.member)):esc(PL.member)}`:'';
+ PL.li.querySelector('.pi').innerHTML=`${esc(PL.msg)}${PL.h?` · <b>${PL.h}p → ${rlab(PL.h)}</b>${PL.saved?' (saved)':''}`:''}${m}`}
+async function plOpen(li,id,st){plClose();const pli=document.createElement('li');pli.id='plli';
+ pli.innerHTML=`<video controls playsinline muted autoplay></video><div class="pi"></div><div class="row"><button data-p="ok">🙂 Mark working</button><button data-p="bad">🙁 Mark broken</button><button data-p="x">Close</button></div>`;
+ li.after(pli);PL={li:pli,id:id,st:st,h:0,msg:'Loading…',member:null,saved:false};const me=PL;plInfo();
+ const v=pli.querySelector('video'),url='s/'+encodeURIComponent(id)+'.m3u8';
+ v.addEventListener('resize',()=>plRes(me,v));v.addEventListener('loadedmetadata',()=>plRes(me,v));v.addEventListener('playing',()=>{if(PL===me){me.msg='Playing';plInfo()}});
+ try{
+  if(st){const r=await fetch(url,{cache:'no-store'});if(PL!==me)return;me.member=r.headers.get('X-Mofin-Member');if(!r.ok){me.msg='Stack failed: HTTP '+r.status+' (no member started)';plInfo();return}}
+  if(v.canPlayType('application/vnd.apple.mpegurl')&&!(window.MediaSource&&navigator.userAgent.indexOf('Chrome')>=0)){v.src=url;v.play().catch(()=>{})}
+  else{const H=await loadHls();if(PL!==me)return;if(!H.isSupported())throw new Error('HLS not supported in this browser');
+   const h=new H({capLevelToPlayerSize:false});me.hls=h;h.on(H.Events.MANIFEST_PARSED,(e,d)=>{let top=0;h.levels.forEach((l,i)=>{if(l.bitrate>h.levels[top].bitrate)top=i});h.nextLevel=top;v.play().catch(()=>{})});
+   h.on(H.Events.ERROR,(e,d)=>{if(d.fatal&&PL===me){me.msg="Couldn't play: "+(d.details||d.type)+(d.response&&d.response.code?' (HTTP '+d.response.code+')':'');plInfo()}});
+   h.loadSource(url);h.attachMedia(v)}
+ }catch(e){me.msg="Couldn't play: "+e.message;plInfo()}}
+function plRes(me,v){if(PL!==me||!v.videoHeight||v.videoHeight<=me.h)return;me.h=v.videoHeight;me.saved=false;plInfo();clearTimeout(me.t);me.t=setTimeout(()=>plSave(me),4000)}
+async function plSave(me){const res=rlab(me.h),body={tvg_id:me.id,res:res};if(me.member)body.member=me.member;
+ try{const r=await fetch('pick/api/resolution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error(r.status);
+  const tgt=me.member&&CH[me.member]?me.member:me.id;if(CH[tgt]){CH[tgt].res=res;CH[tgt].rs='tested'}else{(D.stack_res=D.stack_res||{})[me.id]=res}
+  me.saved=true;plInfo();refreshId(tgt)}catch(e){me.msg='Resolution save failed: '+e.message;plInfo()}}
+async function plClick(ev){const b=ev.target.closest('button[data-p]');if(!b||!PL)return;const me=PL;if(b.dataset.p=='x'){plClose();return}
+ const ok=b.dataset.p=='ok',mem=me.st&&me.member&&CH[me.member]?me.member:null,tgt=mem||me.id,name=me.st&&!mem?(me.st.name||me.id):dn(tgt),body={tvg_id:me.id,working:ok,name:name,note:'picker test'+(me.h?' '+rlab(me.h):'')};if(mem)body.member=mem;
+ try{const r=await fetch('report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error(r.status);
+  const rep={ok:ok,d:new Date().toISOString().slice(0,10),note:'picker test'};if(CH[tgt])CH[tgt].rep=rep;else (D.stack_reps=D.stack_reps||{})[me.id]=rep;me.msg=(ok?'Marked working':'Marked broken')+(mem?' (on '+dn(mem)+')':'');plInfo();refreshId(tgt)}catch(e){me.msg='Report failed: '+e.message;plInfo()}}
+// --- Check resolution (server-side prober, one channel every 2 s, never Plex) ------------
+let RCT=null;
+function rckTxt(j){return j.pending||j.current?`Checking ${j.done}/${j.total} · found ${j.filled}`:j.total?`Done: ${j.filled} of ${j.total} found`:''}
+async function rckPoll(){clearTimeout(RCT);try{const r=await fetch('pick/api/resolution/check',{cache:'no-store'});const j=await r.json();
+ Object.entries(j.results||{}).forEach(([id,res])=>{if(res&&CH[id])CH[id].res=res});$('rckt').textContent=rckTxt(j);
+ if(j.pending||j.current)RCT=setTimeout(rckPoll,3000);else if(j.total){render();$('st').textContent=`Resolution check done: found ${j.filled} of ${j.total}`}}catch(e){RCT=setTimeout(rckPoll,6000)}}
+$('rck').onclick=async()=>{const ss=sfilt().flatMap(st=>st.members),ids=[...new Set(shown.map(x=>x.id).concat(ss))].filter(id=>CH[id]&&!CH[id].res),plex=ids.filter(id=>CH[id].p=='plex').length,go=ids.filter(id=>CH[id].p!='plex');
+ if(!go.length){alert(plex?`Only Plex channels are missing a resolution here (${plex}). Plex is never checked automatically; use ▶ Test on one instead.`:'All shown channels already have a resolution.');return}
+ if(!confirm(`Check resolution for ${go.length} channel(s)? The server checks one every 2 seconds (about ${Math.ceil(go.length*2.5/60)} min).${plex?` ${plex} Plex channel(s) are skipped.`:''}`))return;
+ const r=await fetch('pick/api/resolution/check',{method:'POST',headers:{'Content-Type':'application/json','X-Mofin-Pick':'1'},body:JSON.stringify({tvg_ids:go})});if(!r.ok){$('rckt').textContent='Failed: '+r.status;return}
+ const j=await r.json();$('rckt').textContent=`Queued ${j.queued}`+(j.skipped_plex?` · ${j.skipped_plex} Plex skipped`:'');rckPoll()};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+load();
+
+$('rk').onclick=async()=>{const r=await fetch('pick/api/reckey',{cache:'no-store',headers:{'X-Mofin-Pick':'1'}});if(!r.ok){$('st').textContent='Key failed: '+r.status;return}const v=$('rkv');v.value=(await r.text()).trim();v.hidden=false;$('rkc').hidden=false;$('rk').hidden=true;v.focus();v.select();v.setSelectionRange(0,999)};
+$('rkc').onclick=async()=>{const v=$('rkv');let ok=false;try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(v.value);ok=true}}catch(e){}if(!ok){v.focus();v.select();v.setSelectionRange(0,999);try{ok=document.execCommand('copy')}catch(e){}}$('rkc').textContent=ok?'Copied':'Long-press to copy'};
+</script></body></html>

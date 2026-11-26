@@ -1,0 +1,42 @@
+#!/bin/sh
+# Mo-Fin free TV channel server (Pluto, Samsung TV Plus, Roku, Tubi, Plex),
+# evolved from pluto-proxy. Caddy: /mofin/free/* (unstripped) and the legacy
+# /mofin/pluto/* (stripped). Writable state (selection.json + backups,
+# relay.key, rec.key) lives in ./data, owned by 65534.
+#
+# This is an example. Copy to run.sh on the server and fill in the env vars.
+# Do not commit a filled-in run.sh.
+set -e
+cd "$(dirname "$0")"
+
+: "${PUBLIC_BASE:?Set PUBLIC_BASE to the public HTTPS origin, e.g. https://example.com:8443}"
+: "${LAN_IP:=127.0.0.1}"
+: "${TRUSTED_PEERS:=172.18.0.250/32,127.0.0.1/32}"
+: "${DIRECT_PEERS:=192.168.1.0/24,100.64.0.0/10,172.18.0.0/25}"
+: "${PICK_NETS:=192.168.1.0/24,100.64.0.0/10,172.18.0.0/25}"
+: "${ALLOWED_DOMAINS:=pluto.tv,plutotv.net,jmp2.uk}"
+: "${ENABLE_PLEX:=1}"
+
+docker rm -f pluto-proxy >/dev/null 2>&1 || true
+docker run -d \
+  --name pluto-proxy \
+  --network media_default \
+  -p "${LAN_IP}:3004:8080" \
+  --restart unless-stopped \
+  --memory 96m --cpus 1 \
+  --read-only --tmpfs /tmp:size=8m \
+  --log-opt max-size=5m --log-opt max-file=2 \
+  -e PYTHONUNBUFFERED=1 \
+  -e PREFIX=/mofin/pluto \
+  -e ALLOWED_DOMAINS="${ALLOWED_DOMAINS}" \
+  -e ENABLE_PLEX="${ENABLE_PLEX}" \
+  -e DATA_DIR=/data \
+  -e PUBLIC_BASE="${PUBLIC_BASE}" \
+  -e TRUSTED_PEERS="${TRUSTED_PEERS}" \
+  -e DIRECT_PEERS="${DIRECT_PEERS}" \
+  -e PICK_NETS="${PICK_NETS}" \
+  -v "$PWD/freetv.py:/app/freetv.py:ro" \
+  -v "$PWD/pick.html:/app/pick.html:ro" \
+  -v "$PWD/data:/data" \
+  --user 65534:65534 \
+  python:3-alpine python3 /app/freetv.py

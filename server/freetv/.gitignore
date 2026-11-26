@@ -1,0 +1,8 @@
+# Runtime state and secrets — never commit
+data/
+*.key
+run.sh
+__pycache__/
+*.pyc
+*.bak
+*.bak-*
