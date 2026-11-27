@@ -33,5 +33,15 @@ guide is served exactly as it is today.
 James sets the key in the server's `run.sh` (the copy on CT106, not
 `run.sh.example`, and not the APK). Deploy is still manual.
 
+## Plex
+
+US Plex channels, guide, and streams come from Plex's public API
+(`epg.provider.plex.tv`), not i.mjh.nz. An anonymous token is requested
+from `clients.plex.tv`, cached under `DATA_DIR`, and sent only as a
+server-side `X-Plex-Token` header. It is not written into the playlist,
+the guide, or logs. The guide is fetched only for selected Plex channels
+and Plex members of stacks. If Plex is down or returns a thin list, the
+last good Plex channels and guide stay in place.
+
 `pluto_proxy.py` is the older Pluto-only server; the live container
 runs `freetv.py`.

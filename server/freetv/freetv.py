@@ -45,10 +45,12 @@ import socketserver
 import sys
 import threading
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from xml.sax.saxutils import escape as xml_escape, quoteattr
 
 FREE = "/mofin/free"
@@ -59,7 +61,9 @@ DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PUBLIC_BASE = os.environ.get("PUBLIC_BASE", "").rstrip("/")
 LEGACY_ALLOWED = tuple(
     d.strip().lower().lstrip(".")
-    for d in os.environ.get("ALLOWED_DOMAINS", "pluto.tv,plutotv.net,jmp2.uk").split(",")
+    for d in os.environ.get(
+        "ALLOWED_DOMAINS",
+        "pluto.tv,plutotv.net,jmp2.uk,epg.provider.plex.tv,clients.plex.tv").split(",")
     if d.strip())
 ENABLE_PLEX = os.environ.get("ENABLE_PLEX", "0").lower() in ("1", "true", "yes")
 TIMEOUT = float(os.environ.get("UPSTREAM_TIMEOUT", "20"))
@@ -92,8 +96,18 @@ EXT_TYPES = {".ts": "video/mp2t", ".vtt": "text/vtt; charset=utf-8", ".webvtt": 
              ".aac": "audio/aac", ".m4s": "video/iso.segment", ".mp4": "video/mp4", ".m4a": "audio/mp4"}
 
 
+_PLEX_AUTH = {"token": "", "at": 0.0}  # in-memory only; the persisted copy lives under DATA_DIR
+
+
+def redact_plex(msg):
+    token = _PLEX_AUTH.get("token") or ""
+    if len(token) >= 8 and token in msg:
+        return msg.replace(token, "[redacted]")
+    return msg
+
+
 def log(msg):
-    sys.stderr.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    sys.stderr.write(time.strftime("%H:%M:%S ") + redact_plex(msg) + "\n")
 
 
 _LIBC = []
@@ -221,12 +235,26 @@ LEGACY_OPENER = urllib.request.build_opener(LegacyRedirect())
 FREE_OPENER = urllib.request.build_opener(PublicRedirect())
 
 
+def strip_plex_token(url):
+    """Drop x-plex-token from a URL before it can be signed or written for a client."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    if "token" not in (parts.query or "").lower():
+        return url
+    kept = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+            if k.lower() != "x-plex-token"]
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path,
+                                    urllib.parse.urlencode(kept), parts.fragment))
+
+
 def rewrite_playlist(text, base, proxify):
     def absolute(uri):
         uri = uri.strip()
         if not uri or uri.startswith(("data:", "skd:")):
             return None
-        return urllib.parse.urljoin(base, uri)
+        return strip_plex_token(urllib.parse.urljoin(base, uri))
 
     def attr(match):
         target = absolute(match.group(1))
@@ -393,7 +421,7 @@ def peel_episode_prefix(text, title):
     return int(pref.group(1)), int(pref.group(2)), pref.group(3).strip()
 
 
-def slim_inner(inner):
+def slim_inner(inner, channel_name=""):
     matches = list(CHILD_RE.finditer(inner))
     title = ""
     has_episode = False
@@ -403,14 +431,46 @@ def slim_inner(inner):
             title = xml_text(m.group(4))
         elif tag == b"episode-num" and not DROP_EPISODE.search(m.group(2) or b""):
             has_episode = True
+    # Pluto/Samsung loops often use the channel name as the programme title and
+    # put the real show name in the sub-title. Promote that sub-title once.
+    promote_at = None
+    promote_text = None
+    promote_ep = None
+    ch_name = (channel_name or "").strip()
+    if ch_name and title and title.casefold() == ch_name.casefold():
+        for i, m in enumerate(matches):
+            if m.group(1).lower() != b"sub-title":
+                continue
+            text = xml_text(m.group(4))
+            if not text or text.casefold() == title.casefold():
+                continue
+            peeled = peel_episode_prefix(text, title)
+            if peeled:
+                season, episode, rest = peeled
+                if not rest or rest.casefold() == title.casefold():
+                    continue
+                promote_at, promote_text, promote_ep = i, rest, (season, episode)
+                break
+            promote_at, promote_text = i, text
+            break
+    if promote_text:
+        title = promote_text
     out = []
-    added_ep = None
-    for m in matches:
+    added_ep = promote_ep if promote_ep and not has_episode else None
+    seen_title = False
+    for i, m in enumerate(matches):
         tag = m.group(1).lower()
         if tag not in KEEP_CHILDREN:
             continue
         if tag == b"episode-num" and DROP_EPISODE.search(m.group(2) or b""):
             continue
+        if tag == b"title" and not seen_title:
+            seen_title = True
+            if promote_text is not None:
+                attrs = m.group(2) or b""
+                out.append(b"<title" + attrs + b">" +
+                           xml_escape(promote_text).encode("utf-8") + b"</title>")
+                continue
         if tag == b"date":
             raw = xml_text(m.group(4))
             if raw in JUNK_DATES or not DATE_OK.fullmatch(raw):
@@ -418,6 +478,8 @@ def slim_inner(inner):
             out.append(GAP_RE.sub(b"><", m.group(0).strip()))
             continue
         if tag == b"sub-title":
+            if i == promote_at:
+                continue
             text = xml_text(m.group(4))
             if not text or text.casefold() == title.casefold():
                 continue
@@ -443,8 +505,9 @@ def slim_inner(inner):
     return b"".join(out)
 
 
-def scan_guide(chunks, wanted, keep_after, keep_before):
+def scan_guide(chunks, wanted, keep_after, keep_before, names=None):
     """Streams XMLTV. -> (guide channel ids, {channel: Programmes})."""
+    names = names or {}
     ids = set()
     progs = {}
     buf = b""
@@ -474,8 +537,8 @@ def scan_guide(chunks, wanted, keep_after, keep_before):
             s, e = xmltv_time(attrs.get(b"start")), xmltv_time(attrs.get(b"stop"))
             if s is None or e is None or e <= s or e < keep_after or s > keep_before:
                 continue
-            elem = b' start="%s" stop="%s">%s</programme>' % (attrs[b"start"], attrs[b"stop"],
-                                                              slim_inner(buf[gt + 1:end]))
+            elem = b' start="%s" stop="%s">%s</programme>' % (
+                attrs[b"start"], attrs[b"stop"], slim_inner(buf[gt + 1:end], names.get(ch, "")))
             progs.setdefault(ch, []).append((s, e, elem))
         buf = buf[pos:]
     for m in CHANNEL_ID_RE.finditer(buf):
@@ -612,13 +675,21 @@ class Provider:
                 ch["name"] = strip_name(ch["name"], self.name_strip)
         return chans, etag
 
+    def _accept_list(self, chans):
+        """False keeps the channels already in memory (a thin refresh is a bad copy)."""
+        return True
+
+    def _stored_list(self):
+        return None
+
     def _guide(self, wanted):
         resp = open_source(self.guide_url, self.guide_etag if self.progs else None)
         if resp is None:
             return None
         with resp:
             now = time.time()
-            ids, progs = scan_guide(iter_source(resp), wanted, now - PAST - 3600, now + FUTURE + 6 * 3600)
+            names = {cid: (ch.get("name") or "") for cid, ch in self.channels.items()}
+            ids, progs = scan_guide(iter_source(resp), wanted, now - PAST - 3600, now + FUTURE + 6 * 3600, names)
             etag = resp.headers.get("ETag")
         if not ids:
             raise RuntimeError("guide has no channels")
@@ -637,13 +708,20 @@ class Provider:
         try:
             got = self._list()
             if got is not None:
-                self.channels, self.list_etag = got
-                self.guide_etag = None  # rescan the guide for the new list
-                notes.append("list %d" % len(self.channels))
+                chans, etag = got
+                if not self._accept_list(chans):
+                    log("WARNING %s list refresh has %d channels, keeping last-known-good (%d)"
+                        % (self.key, len(chans), len(self.channels)))
+                    notes.append("list kept last-known-good %d (refresh %d)" % (len(self.channels), len(chans)))
+                else:
+                    self.channels, self.list_etag = chans, etag
+                    self.guide_etag = None  # rescan the guide for the new list
+                    notes.append("list %d" % len(self.channels))
+                    self._stored_list()
             else:
                 notes.append("list 304")
         except Exception as e:
-            errors.append("list %s: %s" % (type(e).__name__, e))
+            errors.append("list %s: %s" % (type(e).__name__, redact_plex(str(e))))
         if self.channels:
             try:
                 got = self._guide(set(self.channels))
@@ -667,11 +745,11 @@ class Provider:
                 else:
                     notes.append("guide 304")
             except Exception as e:
-                errors.append("guide %s: %s" % (type(e).__name__, e))
+                errors.append("guide %s: %s" % (type(e).__name__, redact_plex(str(e))))
         with STATE_LOCK:
             if not errors:
                 self.fresh_at = self.loaded_at = time.time()
-            self.error = "; ".join(errors)
+            self.error = redact_plex("; ".join(errors))
             self.tried_at = time.time()
             self.refreshing = False
             self.version += 1
@@ -786,6 +864,626 @@ def parse_m3u_list(text):
     return out
 
 
+# --- Plex (US) -----------------------------------------------------------------------
+# i.mjh.nz's Plex US list/guide is empty and jmp2.uk/plex-{id} 404s. Channels, guide
+# and streams come from Plex's public provider API. The anonymous token is cached
+# under DATA_DIR and sent only as a server-side X-Plex-Token header.
+PLEX_API = "https://epg.provider.plex.tv"
+PLEX_ANON = "https://clients.plex.tv/api/v2/users/anonymous"
+PLEX_TOKEN_TTL = 8 * 3600
+PLEX_GRID_GAP = 0.3
+PLEX_GRID_WORKERS = 2
+PLEX_TOKEN_HOSTS = ("epg.provider.plex.tv", "clients.plex.tv")
+PLEX_HTTP = None  # tests: (method, url, headers, data) -> (status, body bytes)
+_PLEX_AUTH_LOCK = threading.Lock()
+_PLEX_PACE_LOCK = threading.Lock()
+_PLEX_PACE_AT = [0.0]
+_PLEX_GRID_SEM = threading.Semaphore(PLEX_GRID_WORKERS)
+_TMDB_IMG = re.compile(r"(https://image\.tmdb\.org/t/p/)(?:original|w\d+|h\d+)(/)")
+
+
+def plex_client_id():
+    path = os.path.join(DATA_DIR, "plex-client-id")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            cid = f.read().strip()
+        if re.fullmatch(r"[A-Za-z0-9-]{8,80}", cid):
+            return cid
+    except OSError:
+        pass
+    cid = uuid.uuid4().hex
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(cid)
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        log("plex client id not persisted (%s)" % type(e).__name__)
+    return cid
+
+
+def plex_client_headers():
+    return {
+        "Accept": "application/json",
+        "User-Agent": UA,
+        "X-Plex-Product": "Plex Web",
+        "X-Plex-Client-Identifier": plex_client_id(),
+        "X-Plex-Version": "4.160.0",
+        "X-Plex-Platform": "Chrome",
+        "X-Plex-Device": "Windows",
+    }
+
+
+def plex_needs_token(url):
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    return any(host == h or host.endswith("." + h) for h in PLEX_TOKEN_HOSTS)
+
+
+def plex_http(method, url, headers, timeout, data=None):
+    if PLEX_HTTP is not None:
+        return PLEX_HTTP(method, url, headers, data)
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = resp.status
+            body = resp.read(MAX_SOURCE + 1)
+        if len(body) > MAX_SOURCE:
+            raise RuntimeError("source too large")
+        return status, body
+    except urllib.error.HTTPError as e:
+        try:
+            e.read(256)
+        except Exception:
+            pass
+        code = e.code
+        e.close()
+        return code, b""
+    except RuntimeError:
+        raise
+    except Exception:
+        raise RuntimeError("upstream")
+
+
+def _plex_auth_path():
+    return os.path.join(DATA_DIR, "plex-auth.json")
+
+
+def _read_plex_auth():
+    try:
+        with open(_plex_auth_path(), "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    token, at = doc.get("token"), doc.get("at")
+    if not isinstance(token, str) or not (8 <= len(token) <= 512):
+        return None
+    try:
+        at = float(at)
+    except (TypeError, ValueError):
+        return None
+    return {"token": token, "at": at}
+
+
+def _write_plex_auth(token, at):
+    path = _plex_auth_path()
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"at": at, "token": token}))
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        log("plex auth not persisted (%s)" % type(e).__name__)
+
+
+def plex_fetch_token():
+    status, body = plex_http("POST", PLEX_ANON, plex_client_headers(), 20, b"")
+    if status not in (200, 201):
+        raise RuntimeError("upstream %d" % status)
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        raise RuntimeError("bad json")
+    token = doc.get("authToken") if isinstance(doc, dict) else None
+    if not isinstance(token, str) or not (8 <= len(token) <= 512):
+        raise RuntimeError("upstream auth")
+    return token
+
+
+def plex_token(force=False):
+    now = time.time()
+    with _PLEX_AUTH_LOCK:
+        if not force and _PLEX_AUTH.get("token") and now - float(_PLEX_AUTH.get("at") or 0) < PLEX_TOKEN_TTL:
+            return _PLEX_AUTH["token"]
+        if not force:
+            loaded = _read_plex_auth()
+            if loaded and now - loaded["at"] < PLEX_TOKEN_TTL:
+                _PLEX_AUTH.update(loaded)
+                return loaded["token"]
+        try:
+            token = plex_fetch_token()
+        except Exception as e:
+            log("plex auth %s" % type(e).__name__)
+            if _PLEX_AUTH.get("token"):
+                return _PLEX_AUTH["token"]
+            loaded = _read_plex_auth()
+            if loaded:
+                _PLEX_AUTH.update(loaded)
+                return loaded["token"]
+            return ""
+        _PLEX_AUTH["token"] = token
+        _PLEX_AUTH["at"] = now
+        _write_plex_auth(token, now)
+        return token
+
+
+def extra_upstream_headers(url):
+    if not plex_needs_token(url):
+        return {}
+    token = plex_token()
+    if not token:
+        return {}
+    return {"X-Plex-Token": token}
+
+
+def open_upstream(opener, url, headers, timeout):
+    """GET url. Plex hosts get X-Plex-Token here, never in the URL. One retry on 401."""
+    headers = dict(headers)
+    if plex_needs_token(url):
+        headers.update(extra_upstream_headers(url))
+    try:
+        return opener.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+    except urllib.error.HTTPError as e:
+        if e.code != 401 or not plex_needs_token(url):
+            raise
+        e.close()
+        token = plex_token(force=True)
+        if token:
+            headers["X-Plex-Token"] = token
+        return opener.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+
+
+def plex_pace():
+    with _PLEX_PACE_LOCK:
+        wait = _PLEX_PACE_AT[0] - time.time()
+        _PLEX_PACE_AT[0] = max(_PLEX_PACE_AT[0], time.time()) + PLEX_GRID_GAP
+    if wait > 0:
+        time.sleep(wait)
+
+
+def plex_get(url, timeout=30):
+    def once(force):
+        headers = plex_client_headers()
+        if plex_needs_token(url):
+            token = plex_token(force=force)
+            if token:
+                headers["X-Plex-Token"] = token
+        plex_pace()
+        with _PLEX_GRID_SEM:
+            return plex_http("GET", url, headers, timeout)
+
+    status, body = once(False)
+    if status == 401:
+        status, body = once(True)
+    if status != 200:
+        raise RuntimeError("upstream %d" % status)
+    return body
+
+
+def small_icon(url):
+    url = strip_plex_token(str(url or "").strip())
+    if not url or url.startswith(("data:", "skd:")):
+        return ""
+    return _TMDB_IMG.sub(r"\1w185\2", url)
+
+
+def guide_date(raw):
+    text = str(raw or "").strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", text)
+    if m:
+        ymd = m.group(1) + m.group(2) + m.group(3)
+    elif re.fullmatch(r"\d{8}", text) or re.fullmatch(r"\d{4}", text):
+        ymd = text
+    else:
+        return ""
+    if ymd in JUNK_DATES or not DATE_OK.fullmatch(ymd) or ymd.startswith("0001"):
+        return ""
+    return ymd
+
+
+def posint(value):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def xmltv_stamp(ts):
+    return time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(ts)).encode()
+
+
+def parse_plex_channels(doc):
+    mc = doc.get("MediaContainer") if isinstance(doc, dict) else None
+    raw = mc.get("Channel") if isinstance(mc, dict) else None
+    if not isinstance(raw, list):
+        return {}
+    out = {}
+    for c in raw:
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("id") or "")
+        if not ID_RE.match(cid):
+            continue
+        grid = str(c.get("gridKey") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", grid):
+            grid = ""
+        media = c.get("Media") if isinstance(c.get("Media"), list) else []
+        drm = bool(media) and all(isinstance(m, dict) and m.get("drm") for m in media)
+        ch = {
+            "name": str(c.get("title") or cid).strip() or cid,
+            "logo": small_icon(c.get("thumb") or ""),
+            "cat": "",
+            "chno": str(c.get("vcn") or "").strip(),
+            "drm": drm,
+            "grid": grid,
+        }
+        lang = c.get("language") if isinstance(c.get("language"), str) else None
+        summary = c.get("summary") if isinstance(c.get("summary"), str) else None
+        extra_meta(ch, summary, None, lang, None)
+        out[cid] = ch
+    return out
+
+
+def extract_plex_grid(doc):
+    mc = doc.get("MediaContainer") if isinstance(doc, dict) else None
+    meta = mc.get("Metadata") if isinstance(mc, dict) else None
+    if not isinstance(meta, list):
+        return []
+    out = []
+    for item in meta:
+        if not isinstance(item, dict):
+            continue
+        media = []
+        for m in item.get("Media") or []:
+            if not isinstance(m, dict):
+                continue
+            start, stop = m.get("beginsAt"), m.get("endsAt")
+            if isinstance(start, (int, float)) and isinstance(stop, (int, float)) and stop > start:
+                media.append([int(start), int(stop)])
+        if not media:
+            continue
+        genres = []
+        for g in item.get("Genre") or []:
+            if isinstance(g, dict) and g.get("tag"):
+                genres.append(str(g["tag"])[:40])
+            if len(genres) >= 6:
+                break
+        out.append({
+            "gp": str(item.get("grandparentTitle") or "")[:200],
+            "title": str(item.get("title") or "")[:200],
+            "summary": str(item.get("summary") or "")[:DESC_MAX + 80],
+            "thumb": str(item.get("thumb") or "")[:500],
+            "art": str(item.get("art") or "")[:500],
+            "season": posint(item.get("parentIndex")),
+            "ep": posint(item.get("index")),
+            "date": str(item.get("originallyAvailableAt") or "")[:40],
+            "genres": genres,
+            "media": media,
+        })
+    return out
+
+
+def plex_programme_inner(item, channel_name):
+    show = str(item.get("gp") or "").strip()
+    ep_name = str(item.get("title") or "").strip()
+    title = show or ep_name
+    sub = ep_name if show and ep_name and ep_name.casefold() != show.casefold() else ""
+    parts = []
+    if title:
+        parts.append(b"<title>" + xml_escape(title).encode("utf-8") + b"</title>")
+    if sub:
+        parts.append(b"<sub-title>" + xml_escape(sub).encode("utf-8") + b"</sub-title>")
+    summary = str(item.get("summary") or "").strip()
+    if summary:
+        parts.append(b"<desc>" + xml_escape(summary).encode("utf-8") + b"</desc>")
+    icon = small_icon(item.get("thumb") or "") or small_icon(item.get("art") or "")
+    if icon:
+        parts.append(("<icon src=%s/>" % quoteattr(icon)).encode("utf-8"))
+    season, episode = posint(item.get("season")), posint(item.get("ep"))
+    if season or episode:
+        ns_s = str(season - 1) if season else ""
+        ns_e = str(episode - 1) if episode else ""
+        if ns_s or ns_e:
+            parts.append(b'<episode-num system="xmltv_ns">%s.%s.</episode-num>' % (ns_s.encode(), ns_e.encode()))
+        if season and episode:
+            parts.append(b'<episode-num system="onscreen">S%dE%d</episode-num>' % (season, episode))
+    ymd = guide_date(item.get("date"))
+    if ymd:
+        parts.append(b"<date>" + ymd.encode("ascii") + b"</date>")
+    for cat in item.get("genres") or []:
+        cat = str(cat).strip()
+        if cat:
+            parts.append(b"<category>" + xml_escape(cat).encode("utf-8") + b"</category>")
+    return slim_inner(b"".join(parts), channel_name)
+
+
+def programmes_from_plex_items(items, channel_name, keep_after, keep_before):
+    rows = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        inner = None
+        for span in item.get("media") or []:
+            if not isinstance(span, (list, tuple)) or len(span) < 2:
+                continue
+            try:
+                start, stop = int(span[0]), int(span[1])
+            except (TypeError, ValueError):
+                continue
+            if stop <= start or stop < keep_after or start > keep_before:
+                continue
+            if inner is None:
+                inner = plex_programme_inner(item, channel_name)
+            rows.append((start, stop, b' start="%s" stop="%s">%s</programme>' % (
+                xmltv_stamp(start), xmltv_stamp(stop), inner)))
+    if not rows:
+        return None
+    return Programmes(rows)
+
+
+def _grid_path(grid, date):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", str(grid or "")):
+        return ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date or "")):
+        return ""
+    return os.path.join(DATA_DIR, "plex-grid", grid, date + ".json")
+
+
+def read_grid_cache(grid, date, max_age=None):
+    path = _grid_path(grid, date)
+    if not path:
+        return None
+    try:
+        if max_age is not None and time.time() - os.path.getmtime(path) > max_age:
+            return None
+        with open(path, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, list) else None
+
+
+def write_grid_cache(grid, date, items):
+    path = _grid_path(grid, date)
+    if not path:
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        atomic_write_json(path, items)
+    except OSError as e:
+        log("plex grid cache %s" % type(e).__name__)
+
+
+def window_dates(lo, hi):
+    dates, seen = [], set()
+    t = lo
+    for _ in range(8):
+        d = time.strftime("%Y-%m-%d", time.gmtime(t if t <= hi else hi))
+        if d not in seen:
+            seen.add(d)
+            dates.append(d)
+        if t >= hi:
+            break
+        t += 12 * 3600
+    end = time.strftime("%Y-%m-%d", time.gmtime(hi))
+    if end not in seen:
+        dates.append(end)
+    return dates
+
+
+def load_plex_grid(grid, date):
+    cached = read_grid_cache(grid, date, REFRESH)
+    if cached is not None:
+        return cached
+    url = "%s/grid?%s" % (PLEX_API, urllib.parse.urlencode({"channelGridKey": grid, "date": date}))
+    try:
+        body = plex_get(url, timeout=30)
+        try:
+            items = extract_plex_grid(json.loads(body))
+        except ValueError:
+            raise RuntimeError("bad json")
+        write_grid_cache(grid, date, items)
+        return items
+    except Exception:
+        stale = read_grid_cache(grid, date, None)
+        if stale is not None:
+            return stale
+        raise
+
+
+def plex_guide_ids(provider):
+    """Upstream ids for selected Plex channels and Plex members of stacks that are on."""
+    wanted, seen = [], set()
+    blocked = SELECTION.get("blocked") or {}
+    sel = SELECTION.get("channels") or {}
+
+    def add(full):
+        if not isinstance(full, str) or full in blocked or full in seen:
+            return
+        p, cid = split_id(full)
+        if p is not provider or cid not in provider.channels:
+            return
+        if not (provider.channels.get(cid) or {}).get("grid"):
+            return
+        seen.add(full)
+        wanted.append(cid)
+
+    for cid in provider.channels:
+        if (sel.get("plex-%s" % cid) or {}).get("on"):
+            add("plex-%s" % cid)
+    for st in SELECTION.get("stacks") or []:
+        if not isinstance(st, dict) or not st.get("on"):
+            continue
+        for full in st.get("members") or []:
+            add(full)
+    return wanted
+
+
+def _plex_channels_path():
+    return os.path.join(DATA_DIR, "plex-channels.json")
+
+
+def save_plex_channels(chans):
+    slim = {}
+    for cid, ch in chans.items():
+        if not ID_RE.match(cid) or not isinstance(ch, dict):
+            continue
+        row = {
+            "name": ch.get("name") or cid,
+            "logo": ch.get("logo") or "",
+            "cat": ch.get("cat") or "",
+            "chno": ch.get("chno") or "",
+            "drm": bool(ch.get("drm")),
+            "grid": ch.get("grid") or "",
+        }
+        if ch.get("desc"):
+            row["desc"] = ch["desc"]
+        if ch.get("tlang"):
+            row["tlang"] = ch["tlang"]
+        slim[cid] = row
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        atomic_write_json(_plex_channels_path(), {"version": 1, "channels": slim})
+    except OSError as e:
+        log("plex channel cache %s" % type(e).__name__)
+
+
+def load_plex_channels():
+    try:
+        with open(_plex_channels_path(), "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    raw = doc.get("channels") if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for cid, ch in raw.items():
+        if not ID_RE.match(str(cid)) or not isinstance(ch, dict):
+            continue
+        row = {
+            "name": str(ch.get("name") or cid),
+            "logo": str(ch.get("logo") or ""),
+            "cat": str(ch.get("cat") or ""),
+            "chno": str(ch.get("chno") or ""),
+            "drm": bool(ch.get("drm")),
+            "grid": str(ch.get("grid") or ""),
+        }
+        if ch.get("desc"):
+            row["desc"] = str(ch["desc"])[:300]
+        if ch.get("tlang"):
+            row["tlang"] = str(ch["tlang"])[:30]
+        out[str(cid)] = row
+    return out
+
+
+class PlexProvider(Provider):
+    def __init__(self):
+        super().__init__(
+            "plex", "plex", "Plex",
+            PLEX_API + "/lineups/plex/channels", "plex",
+            PLEX_API + "/grid",
+            PLEX_API + "/library/parts/{id}/",
+            start_hosts=("epg.provider.plex.tv",),
+        )
+
+    def _load_snapshot(self):
+        if self.channels:
+            return
+        loaded = load_plex_channels()
+        if loaded:
+            self.channels = loaded
+
+    def _refresh(self):
+        self._load_snapshot()
+        super()._refresh()
+
+    def _accept_list(self, chans):
+        old, new = len(self.channels), len(chans)
+        if old <= 0:
+            return new > 0
+        if new <= 0:
+            return False
+        return new >= old * GUIDE_MIN_FRACTION
+
+    def _stored_list(self):
+        save_plex_channels(self.channels)
+
+    def _list(self):
+        body = plex_get(self.list_url, timeout=60)
+        try:
+            doc = json.loads(body)
+        except ValueError:
+            raise RuntimeError("bad json")
+        chans = parse_plex_channels(doc)
+        del body, doc
+        if not chans:
+            raise RuntimeError("empty channel list")
+        return chans, None
+
+    def _guide(self, wanted):
+        ids = plex_guide_ids(self)
+        if not ids:
+            return None
+        now = time.time()
+        lo, hi = now - PAST - 3600, now + FUTURE + 6 * 3600
+        dates = window_dates(lo, hi)
+        jobs = [(cid, self.channels[cid]["grid"], date) for cid in ids for date in dates
+                if (self.channels.get(cid) or {}).get("grid")]
+        if not jobs:
+            return None
+        fetched, failed = {}, []
+
+        def one(job):
+            cid, grid, date = job
+            return cid, load_plex_grid(grid, date)
+
+        workers = 1 if len(jobs) < 2 else PLEX_GRID_WORKERS
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(one, job) for job in jobs]
+            for fut in as_completed(futs):
+                try:
+                    cid, items = fut.result()
+                except Exception as e:
+                    failed.append(type(e).__name__)
+                    continue
+                fetched.setdefault(cid, []).extend(items or [])
+        if not fetched and failed:
+            raise RuntimeError("guide upstream")
+        progs = {}
+        for cid in ids:
+            if cid not in fetched:
+                if cid in self.progs:
+                    progs[cid] = self.progs[cid]
+                continue
+            name = (self.channels.get(cid) or {}).get("name") or ""
+            built = programmes_from_plex_items(fetched[cid], name, lo, hi)
+            if built is not None:
+                progs[cid] = built
+            elif cid in self.progs:
+                progs[cid] = self.progs[cid]
+        if not progs and not fetched:
+            raise RuntimeError("guide has no channels")
+        return (set(progs) or set(fetched)), progs, None
+
+
 STATE_LOCK = threading.Lock()
 REFRESH_LOCK = threading.Lock()
 PROVIDERS = [
@@ -801,8 +1499,7 @@ PROVIDERS = [
              None, start_hosts=("tubi.io",)),
 ]
 if ENABLE_PLEX:
-    PROVIDERS.append(Provider("plex", "plex", "Plex", "https://i.mjh.nz/Plex/.channels.json", "mjh_flat_region",
-                              MJH + "/Plex/us.xml.gz", "https://jmp2.uk/plex-{id}.m3u8"))
+    PROVIDERS.append(PlexProvider())
 BY_PREFIX = {p.prefix: p for p in PROVIDERS}
 
 
@@ -2550,7 +3247,7 @@ def build_playlist(base):
                 len(st["members"]), m3u_attr(",".join(st["members"])), stream)
         out.append("#EXTINF:-1 %s,%s" % (attrs, name))
         out.append(stream)
-    return ("\n".join(out) + "\n").encode("utf-8"), len(entries)
+    return redact_plex("\n".join(out) + "\n").encode("utf-8"), len(entries)
 
 
 def build_xmltv(entries, now):
@@ -2568,6 +3265,7 @@ def build_xmltv(entries, now):
                 progs.append(b"<programme channel=" + ab + elem)
     body = b"".join([b'<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="mofin-freetv">\n',
                      b"\n".join(chans), b"\n", b"\n".join(progs), b"\n</tv>\n"])
+    body = redact_plex(body.decode("utf-8", "replace")).encode("utf-8")
     return body, len(chans), len(progs)
 
 
@@ -2713,7 +3411,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass  # query strings carry provider tokens; only paths are logged
 
     def _log(self, status, note=""):
-        sys.stderr.write("%s %s %s %s\n" % (self.command, self.path.split("?", 1)[0], status, note))
+        line = "%s %s %s %s\n" % (self.command, self.path.split("?", 1)[0], status, note)
+        sys.stderr.write(redact_plex(line))
 
     def _send(self, status, body, ctype, extra=None, note=""):
         self.send_response(status)
@@ -3171,8 +3870,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 continue
             try:
                 public_target(url)
-                with FREE_OPENER.open(urllib.request.Request(url, headers=headers), timeout=STACK_TIMEOUT) as resp:
-                    final = resp.geturl()
+                with open_upstream(FREE_OPENER, url, headers, STACK_TIMEOUT) as resp:
+                    final = strip_plex_token(resp.geturl())
                     raw = resp.read(MAX_PLAYLIST + 1)
             except urllib.error.HTTPError as e:
                 e.close()
@@ -3186,7 +3885,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     or not ("#EXTINF" in text or "#EXT-X-STREAM-INF" in text)):
                 tried.append("%s bad playlist" % full)
                 continue
-            body = rewrite_playlist(text, final, signed_path).encode("utf-8")
+            body = redact_plex(rewrite_playlist(text, final, signed_path)).encode("utf-8")
             return self._send(200, body, "application/vnd.apple.mpegurl",
                               {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*",
                                "X-Mofin-Member": full},
@@ -3229,7 +3928,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if rng and not force_playlist:
             headers["Range"] = rng
         try:
-            resp = opener.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT)
+            resp = open_upstream(opener, url, headers, TIMEOUT)
         except Forbidden as e:
             return self._plain(403, "forbidden redirect (%s)" % e)
         except urllib.error.HTTPError as e:
@@ -3239,7 +3938,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             return self._plain(502, "upstream error %s" % type(e).__name__)
         with resp:
-            final = resp.geturl()
+            final = strip_plex_token(resp.geturl())
             ctype = resp.headers.get("Content-Type", "")
             if force_playlist or looks_like_playlist(final, ctype):
                 return self._send_playlist(resp, final, proxify)
@@ -3252,7 +3951,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         text = raw.decode("utf-8", "replace").lstrip("\ufeff")
         if not text.lstrip().startswith("#EXTM3U"):
             return self._plain(502, "upstream did not return a playlist")
-        body = rewrite_playlist(text, final, proxify).encode("utf-8")
+        body = redact_plex(rewrite_playlist(text, final, proxify)).encode("utf-8")
         self._send(200, body, "application/vnd.apple.mpegurl",
                    {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"},
                    "playlist %s" % urllib.parse.urlsplit(final).hostname)
