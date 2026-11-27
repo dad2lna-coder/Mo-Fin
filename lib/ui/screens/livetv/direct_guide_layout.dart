@@ -4,16 +4,17 @@ import '../../../direct_iptv/models.dart';
 /// blank names dropped, and the rest ordered case-insensitively.
 /// "Other" is always last, whatever case the playlist used.
 List<String> directGuideGroups(Iterable<DirectChannel> channels) {
-  final names = <String>{
-    for (final channel in channels)
-      if (channel.group != null && channel.group!.trim().isNotEmpty)
-        channel.group!,
-  }.toList()..sort((a, b) {
-    final aOther = a.toLowerCase() == 'other';
-    final bOther = b.toLowerCase() == 'other';
-    if (aOther != bOther) return aOther ? 1 : -1;
-    return a.toLowerCase().compareTo(b.toLowerCase());
-  });
+  final names =
+      <String>{
+        for (final channel in channels)
+          if (channel.group != null && channel.group!.trim().isNotEmpty)
+            channel.group!,
+      }.toList()..sort((a, b) {
+        final aOther = a.toLowerCase() == 'other';
+        final bOther = b.toLowerCase() == 'other';
+        if (aOther != bOther) return aOther ? 1 : -1;
+        return a.toLowerCase().compareTo(b.toLowerCase());
+      });
   return names;
 }
 
@@ -341,3 +342,73 @@ String formatGuideDate(DateTime time) {
 
 String directProgramTimeRange(DirectProgram program) =>
     '${formatGuideTime(program.start)} – ${formatGuideTime(program.end)}';
+
+/// "12  ESPN". The number is dropped when the playlist didn't have one.
+String directGuideChannelLabel(DirectChannel channel) {
+  final number = channel.number?.trim() ?? '';
+  if (number.isEmpty) return channel.name;
+  return '$number  ${channel.name}';
+}
+
+/// Room kept clear of a resolution or stack badge. Zero when there is no
+/// badge, so a 96px rail is not shortened by an empty gutter.
+double directGuideBadgeGutter(DirectChannel channel) {
+  if (channel.resolution == null && channel.stackSize == null) return 0;
+  return 34;
+}
+
+/// `S01E04` when both are known. A lone season or episode still shows.
+String? directProgramSeasonCode(DirectProgram program) {
+  final season = program.seasonNumber;
+  final episode = program.episodeNumber;
+  if (season == null && episode == null) return null;
+  final seasonText = season?.toString().padLeft(2, '0');
+  final episodeText = episode?.toString().padLeft(2, '0');
+  if (seasonText != null && episodeText != null) {
+    return 'S${seasonText}E$episodeText';
+  }
+  if (seasonText != null) return 'S$seasonText';
+  return 'E$episodeText';
+}
+
+/// How long the listing runs. Null when the guide's clock is nonsense.
+String? directProgramRuntime(DirectProgram program) {
+  final minutes = program.end.difference(program.start).inMinutes;
+  if (minutes <= 0) return null;
+  if (minutes < 60) return '$minutes min';
+  final hours = minutes ~/ 60;
+  final rest = minutes % 60;
+  if (rest == 0) return '$hours hr';
+  return '$hours hr $rest min';
+}
+
+/// Episode title, then SxxExx. Null when the cell should fall back to the
+/// start time instead of inventing a second line.
+String? directGuideCellDetail(DirectProgram program) {
+  final episode = program.episodeTitle?.trim() ?? '';
+  final code = directProgramSeasonCode(program);
+  final hasEpisode = episode.isNotEmpty && episode != program.title.trim();
+  if (hasEpisode && code != null) return '$episode · $code';
+  if (hasEpisode) return episode;
+  return code;
+}
+
+/// A crumb this narrow cannot hold a title. Hide the text rather than a
+/// one-letter smear.
+const directGuideCellTitleMinWidth = 40.0;
+
+/// Second line needs enough of the cell to read an episode name or a time.
+const directGuideCellDetailMinWidth = 88.0;
+
+bool directGuideCellShowsTitle(double width) =>
+    width >= directGuideCellTitleMinWidth;
+
+/// Episode title or SxxExx when the guide has one. Otherwise the start
+/// time, and only once the cell is wide enough to bother.
+String? directGuideCellSecondLine({
+  required DirectProgram? program,
+  required double width,
+}) {
+  if (program == null || width < directGuideCellDetailMinWidth) return null;
+  return directGuideCellDetail(program) ?? formatGuideTime(program.start);
+}

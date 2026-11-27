@@ -17,19 +17,13 @@ import '../../../direct_iptv/direct_iptv_recordings.dart';
 import '../../../direct_iptv/guide_tmdb.dart';
 import '../../../direct_iptv/jellyfin_lineup.dart';
 import '../../../direct_iptv/models.dart';
-import '../../../direct_iptv/playlist_parse.dart';
-import '../../../preference/user_preferences.dart';
-import '../../../util/device_performance.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/key_event_utils.dart';
-import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import 'direct_guide_layout.dart';
 import 'direct_guide_source.dart';
-import 'direct_iptv_preview.dart';
 import 'direct_iptv_recordings_screen.dart';
 import 'direct_iptv_settings_screen.dart';
-import 'guide_preview_handoff.dart';
 import 'guide_tmdb_panel.dart';
 
 const _navy = Color(0xFF071422);
@@ -69,17 +63,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   DirectGuideCursor _cursor = const DirectGuideCursor(row: 0);
   DateTime _now = DateTime.now();
   Timer? _clock;
-  Timer? _previewDebounce;
-  Timer? _scrollIdle;
-  String? _previewUrl;
-  String? _previewChannelId;
-  Map<String, String> _previewHeaders = const {};
-  bool _suspendPreview = false;
   bool _background = false;
-  bool _scrollingFast = false;
-  bool _readyToPop = false;
-  DateTime? _lastFocusAt;
-  double? _lastScrollPixels;
   bool _didAutoFocus = false;
   double _rowExtent = 68;
   List<DirectProgram>? _indexedFrom;
@@ -93,27 +77,13 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   List<DirectProgram>? _indexedJellyfin;
   String? _savedSourceId;
   bool _lastSourceLoaded = false;
-  UserPreferences? _prefs;
-
-  bool get _guidePreviewEnabled =>
-      _prefs?.get(UserPreferences.guidePreviewVideo) ?? true;
-
-  bool get _videoPreviewAllowed => guidePreviewVideoAllowed(
-    userEnabled: _guidePreviewEnabled,
-    memory: PlatformDetection.deviceMemory,
-  );
 
   @override
   void initState() {
     super.initState();
     _catalog = GetIt.instance<DirectIptvCatalog>();
     _catalog.addListener(_onCatalog);
-    if (GetIt.instance.isRegistered<UserPreferences>()) {
-      _prefs = GetIt.instance<UserPreferences>();
-      _prefs!.addListener(_onPrefsChanged);
-    }
     WidgetsBinding.instance.addObserver(this);
-    _rowsScroll.addListener(_onRowsScroll);
     if (_catalog.loaded) _selectDefaultSource();
     unawaited(_loadLastSource());
     _startClock();
@@ -132,11 +102,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   @override
   void dispose() {
     _clock?.cancel();
-    _previewDebounce?.cancel();
-    _scrollIdle?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    _rowsScroll.removeListener(_onRowsScroll);
-    _prefs?.removeListener(_onPrefsChanged);
     _catalog.removeListener(_onCatalog);
     _rowsScroll.dispose();
     _searchNode.dispose();
@@ -157,7 +123,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     if (!mounted) return;
     setState(_selectDefaultSource);
     _watchRecordings();
-    _schedulePreview();
   }
 
   void _selectDefaultSource() {
@@ -209,8 +174,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   Future<bool> _recordingAllowed() async {
     if (!GetIt.instance.isRegistered<MediaServerClient>()) return true;
     try {
-      final user = await GetIt.instance<MediaServerClient>()
-          .usersApi
+      final user = await GetIt.instance<MediaServerClient>().usersApi
           .getCurrentUser();
       if (user.policy?.canRecordLiveTv ?? false) return true;
       _snack(directRecordingsForbiddenMessage);
@@ -241,9 +205,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   }
 
   List<DirectChannel> get _channels {
-    final snapshot = _source == null
-        ? null
-        : _catalog.snapshotFor(_source!.id);
+    final snapshot = _source == null ? null : _catalog.snapshotFor(_source!.id);
     return visibleDirectChannels(
       channels: [
         ...snapshot?.channels ?? const <DirectChannel>[],
@@ -255,9 +217,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
   }
 
   List<String> get _groups {
-    final snapshot = _source == null
-        ? null
-        : _catalog.snapshotFor(_source!.id);
+    final snapshot = _source == null ? null : _catalog.snapshotFor(_source!.id);
     return directGuideGroups([
       ...snapshot?.channels ?? const <DirectChannel>[],
       ..._jellyfinChannels,
@@ -271,10 +231,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
         !identical(_jellyfinPrograms, _indexedJellyfin)) {
       _indexedFrom = programs;
       _indexedJellyfin = _jellyfinPrograms;
-      _programIndex = indexDirectPrograms([
-        ...programs,
-        ..._jellyfinPrograms,
-      ]);
+      _programIndex = indexDirectPrograms([...programs, ..._jellyfinPrograms]);
     }
     return _programIndex[channelId] ?? const [];
   }
@@ -326,7 +283,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
       _group = group;
       _cursor = const DirectGuideCursor(row: 0);
     });
-    _schedulePreview();
     _revealRow(0);
   }
 
@@ -335,7 +291,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
       return;
     }
     setState(() => _cursor = next);
-    _schedulePreview();
     _revealRow(next.row);
   }
 
@@ -411,172 +366,20 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     if (hidden) {
       _background = true;
       _clock?.cancel();
-      _previewDebounce?.cancel();
-      _scrollIdle?.cancel();
-      _setPreviewStream(url: null);
       return;
     }
     if (state == AppLifecycleState.resumed && _background) {
       _background = false;
       _startClock();
-      _schedulePreview();
-    }
-  }
-
-  void _onPrefsChanged() {
-    if (!mounted) return;
-    setState(() {});
-    _schedulePreview();
-  }
-
-  void _onRowsScroll() {
-    if (_background || _suspendPreview || !_videoPreviewAllowed) return;
-    if (!_rowsScroll.hasClients) return;
-    final pixels = _rowsScroll.position.pixels;
-    final previous = _lastScrollPixels;
-    _lastScrollPixels = pixels;
-    final delta = previous == null ? 0.0 : (pixels - previous).abs();
-    if (delta > _rowExtent) {
-      _scrollingFast = true;
-      _previewDebounce?.cancel();
-      _setPreviewStream(url: null);
-    }
-    _scrollIdle?.cancel();
-    _scrollIdle = Timer(const Duration(milliseconds: 400), () {
-      if (!mounted) return;
-      final wasFast = _scrollingFast;
-      _scrollingFast = false;
-      if (wasFast) _schedulePreview();
-    });
-  }
-
-  void _setPreviewStream({
-    required String? url,
-    Map<String, String> headers = const {},
-    String? channelId,
-  }) {
-    if (_previewUrl == url &&
-        _previewChannelId == channelId &&
-        _sameHeaders(_previewHeaders, headers)) {
-      return;
-    }
-    if (!mounted) {
-      _previewUrl = url;
-      _previewHeaders = headers;
-      _previewChannelId = channelId;
-      return;
-    }
-    setState(() {
-      _previewUrl = url;
-      _previewHeaders = headers;
-      _previewChannelId = channelId;
-    });
-  }
-
-  bool _sameHeaders(Map<String, String> a, Map<String, String> b) {
-    if (a.length != b.length) return false;
-    for (final entry in a.entries) {
-      if (b[entry.key] != entry.value) return false;
-    }
-    return true;
-  }
-
-  void _schedulePreview() {
-    _previewDebounce?.cancel();
-    if (_background || _suspendPreview || !_videoPreviewAllowed) {
-      _setPreviewStream(url: null);
-      return;
-    }
-    if (_scrollingFast) return;
-    final channel = _channelAt(_channels, _cursor.row);
-    final id = channel?.id;
-    if (id == null) {
-      _setPreviewStream(url: null);
-      return;
-    }
-    final now = DateTime.now();
-    final previousFocus = _lastFocusAt;
-    _lastFocusAt = now;
-    final rapid =
-        previousFocus != null &&
-        now.difference(previousFocus) < const Duration(milliseconds: 700);
-    if (rapid) _setPreviewStream(url: null);
-    _previewDebounce = Timer(const Duration(milliseconds: 1200), () {
-      if (!mounted ||
-          _background ||
-          _suspendPreview ||
-          _scrollingFast ||
-          !_videoPreviewAllowed) {
-        return;
-      }
-      final route = ModalRoute.of(context);
-      if (route != null && !route.isCurrent) return;
-      final current = _channelAt(_channels, _cursor.row);
-      if (current == null || current.id != id) return;
-      final source = _catalog.sourceById(current.sourceId) ?? _source;
-      final url = current.streamUrl;
-      final headers = source == null
-          ? const <String, String>{}
-          : headersForPlayback(
-              headers: authHeaders(source),
-              streamUri: Uri.tryParse(current.streamUrl) ?? Uri(),
-              credentialHost: Uri.tryParse(source.baseUrl.trim())?.host,
-            );
-      if (url.isEmpty || current.sourceId == jellyfinLiveSourceId) {
-        _setPreviewStream(url: null);
-        return;
-      }
-      _setPreviewStream(url: url, headers: headers, channelId: id);
-    });
-  }
-
-  Future<void> _leaveGuide() async {
-    if (_readyToPop) return;
-    _previewDebounce?.cancel();
-    _scrollIdle?.cancel();
-    await DirectIptvPreviewPlayer.releaseActive();
-    await GuidePreviewHandoff.released;
-    if (!mounted) return;
-    setState(() => _readyToPop = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (ModalRoute.of(context)?.isCurrent == false) return;
-      Navigator.of(context).pop();
-    });
-  }
-
-  Future<void> _suspendAndRun(Future<void> Function() action) async {
-    _previewDebounce?.cancel();
-    _scrollIdle?.cancel();
-    if (mounted) {
-      setState(() {
-        _suspendPreview = true;
-        _previewUrl = null;
-        _previewChannelId = null;
-      });
-      await WidgetsBinding.instance.endOfFrame;
-    }
-    await DirectIptvPreviewPlayer.releaseActive();
-    await GuidePreviewHandoff.released;
-    if (!mounted) return;
-    try {
-      await action();
-    } finally {
-      if (mounted) {
-        setState(() => _suspendPreview = false);
-        _schedulePreview();
-      }
     }
   }
 
   Future<void> _openSettings({DirectIptvSource? source}) {
-    return _suspendAndRun(() async {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => DirectIptvSettingsScreen(editSourceId: source?.id),
-        ),
-      );
-    });
+    return Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DirectIptvSettingsScreen(editSourceId: source?.id),
+      ),
+    );
   }
 
   GuideChannel _guideChannelFor(DirectChannel item) {
@@ -589,24 +392,14 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     return guideChannelFromDirect(item, source);
   }
 
-  Future<void> _play(DirectChannel channel) {
-    if (_videoPreviewAllowed &&
-        channel.streamUrl.isNotEmpty &&
-        _previewUrl != null &&
-        _previewUrl == channel.streamUrl) {
-      GuidePreviewHandoff.arm(channel.streamUrl);
-    }
-    return _suspendAndRun(() async {
-      final visible = _channels;
-      final channels = [
-        for (final item in visible) _guideChannelFor(item),
-      ];
-      final index = visible.indexWhere((item) => item.id == channel.id);
-      await context.push(
-        Destinations.liveTvPlayer,
-        extra: {'channels': channels, 'startIndex': index < 0 ? 0 : index},
-      );
-    });
+  Future<void> _play(DirectChannel channel) async {
+    final visible = _channels;
+    final channels = [for (final item in visible) _guideChannelFor(item)];
+    final index = visible.indexWhere((item) => item.id == channel.id);
+    await context.push(
+      Destinations.liveTvPlayer,
+      extra: {'channels': channels, 'startIndex': index < 0 ? 0 : index},
+    );
   }
 
   Future<void> _search() async {
@@ -647,7 +440,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
       _query = result.trim();
       _cursor = const DirectGuideCursor(row: 0);
     });
-    _schedulePreview();
   }
 
   Future<void> _pickSource() async {
@@ -686,7 +478,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     });
     unawaited(_rememberLastSource(id));
     _watchRecordings();
-    _schedulePreview();
   }
 
   void _snack(String message) {
@@ -834,21 +625,19 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     _snack('Recording scheduled');
   }
 
-  Future<void> _openRecordings() {
-    return _suspendAndRun(() async {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => DirectIptvRecordingsScreen(
-            recordings: _recorder,
-            onChanged: (list) {
-              if (!mounted) return;
-              setState(() => _recordings = list);
-            },
-          ),
+  Future<void> _openRecordings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DirectIptvRecordingsScreen(
+          recordings: _recorder,
+          onChanged: (list) {
+            if (!mounted) return;
+            setState(() => _recordings = list);
+          },
         ),
-      );
-      await _loadRecordings();
-    });
+      ),
+    );
+    await _loadRecordings();
   }
 
   Future<void> _refreshGuide() async {
@@ -907,23 +696,16 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _gridNode.requestFocus();
-        _schedulePreview();
       });
     }
 
-    return PopScope(
-      canPop: _readyToPop,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        unawaited(_leaveGuide());
-      },
-      child: Scaffold(
+    return Scaffold(
       backgroundColor: _navy,
       body: SafeArea(
         child: Row(
           children: [
             SizedBox(
-              width: compact ? 118 : 220,
+              width: compact ? 118 : 200,
               child: _sidebar(
                 compact: compact,
                 groups: groups,
@@ -964,7 +746,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
                               _query = '';
                               _cursor = const DirectGuideCursor(row: 0);
                             });
-                            _schedulePreview();
                           },
                           child: Text('Clear search “$_query”'),
                         ),
@@ -986,7 +767,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
           ],
         ),
       ),
-    ),
     );
   }
 
@@ -1076,14 +856,11 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
                   return _SidebarTile(
                     focusNode: _nodeForGroup(i),
                     scrollOnFocus: true,
-                    selected: i == 0
-                        ? _group == null
-                        : _group == groups[i - 1],
+                    selected: i == 0 ? _group == null : _group == groups[i - 1],
                     label: i == 0 ? 'All Channels' : groups[i - 1],
                     onFocused: () =>
                         _selectGroup(i == 0 ? null : groups[i - 1]),
-                    onSelect: () =>
-                        _selectGroup(i == 0 ? null : groups[i - 1]),
+                    onSelect: () => _selectGroup(i == 0 ? null : groups[i - 1]),
                     onKey: (event) => _sidebarArrows(
                       event,
                       onUp: i == 0 ? _searchNode : _nodeForGroup(i - 1),
@@ -1171,263 +948,20 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     required DirectChannel? channel,
     required DirectProgram? program,
   }) {
-    final programImage = program?.imageUrl?.trim();
-    final preview = ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: SizedBox(
-        width: compact ? double.infinity : 300,
-        height: compact ? 148 : 188,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            const ColoredBox(color: Colors.black),
-            if (programImage != null && programImage.isNotEmpty)
-              GuideProgramArt(
-                url: programImage,
-                width: compact ? 400 : 300,
-                height: compact ? 148 : 188,
-                expand: true,
-                fallback: Center(
-                  child: _Logo(url: channel?.logoUrl, width: 72, height: 48),
-                ),
-              )
-            else
-              Center(child: _Logo(url: channel?.logoUrl, width: 72, height: 48)),
-            if (_videoPreviewAllowed)
-              ExcludeFocus(
-                child: IgnorePointer(
-                  child: DirectIptvPreviewPlayer(
-                    key: const ValueKey('direct-guide-preview'),
-                    streamUrl:
-                        !_suspendPreview &&
-                            !_background &&
-                            _previewUrl != null &&
-                            _previewUrl!.isNotEmpty
-                        ? _previewUrl
-                        : null,
-                    headers: _previewHeaders,
-                  ),
-                ),
-              ),
-            if (channel != null)
-              Positioned(
-                left: 8,
-                top: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDC2626),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    'LIVE',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
+    return DirectGuideHeader(
+      compact: compact,
+      channel: channel,
+      program: program,
+      now: _now,
+      recording:
+          channel != null &&
+          program != null &&
+          _programMarked(channel, program),
+      onPlay: channel == null ? null : () => unawaited(_play(channel)),
+      onToggleRecord: channel == null || program == null
+          ? null
+          : () => unawaited(_recordFocused()),
     );
-
-    final title = program?.title ?? 'No program information';
-    final episode = program?.episodeTitle;
-    final details = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            _Logo(url: channel?.logoUrl, width: 48, height: 36),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                channel == null
-                    ? 'No channel'
-                    : [
-                        if ((channel.number ?? '').isNotEmpty) channel.number,
-                        channel.name,
-                      ].join('   '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: compact ? 16 : 20,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-            fontSize: compact ? 15 : 18,
-          ),
-        ),
-        if (episode != null && episode.isNotEmpty && episode != title)
-          Text(
-            episode,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white70, fontSize: 13),
-          ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (program != null) _TypeTag(label: directProgramTypeTag(program)),
-            Text(
-              program == null ? '' : directProgramTimeRange(program),
-              style: const TextStyle(color: Colors.white70, fontSize: 13),
-            ),
-            if (program != null && channel != null)
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(0, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () => unawaited(_recordFocused()),
-                icon: Icon(
-                  Icons.fiber_manual_record,
-                  size: 14,
-                  color: _programMarked(channel, program)
-                      ? const Color(0xFFEF4444)
-                      : Colors.white70,
-                ),
-                label: Text(
-                  _programMarked(channel, program) ? 'Cancel' : 'Record',
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: LinearProgressIndicator(
-            value: program == null ? 0 : directProgramProgress(program, _now),
-            minHeight: 4,
-            backgroundColor: Colors.white12,
-            color: _accent,
-          ),
-        ),
-        if ((program?.overview ?? '').isNotEmpty || program != null) ...[
-          const SizedBox(height: 8),
-          GuideTmdbBinder(
-            query: program == null
-                ? null
-                : GuideQuery.resolve(
-                    title: program.title,
-                    episodeTitle: program.episodeTitle,
-                    overview: program.overview,
-                    season: program.seasonNumber,
-                    episode: program.episodeNumber,
-                    year: program.year,
-                  ),
-            programImageUrl: program?.imageUrl,
-            channelLogoUrl: channel?.logoUrl,
-            embedArt: true,
-            builder: (context, hit) {
-              final facts = guidePlateCopy(
-                title: program?.title ?? '',
-                overview: program?.overview,
-                episodeTitle: program?.episodeTitle,
-                year: program?.year,
-                rating: program?.rating,
-                categories: program?.categories ?? const [],
-                actors: program?.actors ?? const [],
-                hit: hit,
-              );
-              final overview = facts.overview;
-              final meta = facts.metaLine;
-              final cast = facts.cast;
-              final episodeName = facts.extraEpisodeTitle;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (episodeName != null)
-                    Text(
-                      episodeName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                  if (meta.isNotEmpty)
-                    Text(
-                      meta,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                  if (overview.isNotEmpty)
-                    Text(
-                      overview,
-                      maxLines: compact ? 2 : 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white60,
-                        fontSize: 13,
-                        height: 1.3,
-                      ),
-                    ),
-                  if (cast.isNotEmpty)
-                    Text(
-                      cast.join(', '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white38, fontSize: 12),
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
-      ],
-    );
-
-    final band = compact
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: channel == null ? null : () => unawaited(_play(channel)),
-                child: preview,
-              ),
-              const SizedBox(height: 10),
-              details,
-            ],
-          )
-        : Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: channel == null ? null : () => unawaited(_play(channel)),
-                child: preview,
-              ),
-              const SizedBox(width: 16),
-              Expanded(child: details),
-            ],
-          );
-    return band;
   }
 
   Widget _grid({
@@ -1437,7 +971,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     required DirectGuideCursor cursor,
     required bool refreshing,
   }) {
-    final channelCol = compact ? 96.0 : 188.0;
+    final channelCol = compact ? 96.0 : 168.0;
     final headerHeight = compact ? 26.0 : 30.0;
     return Focus(
       focusNode: _gridNode,
@@ -1453,6 +987,14 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
           final fraction = directGuideFraction(window, _now);
           return Stack(
             children: [
+              if (channels.isNotEmpty)
+                Positioned(
+                  left: channelCol,
+                  top: headerHeight,
+                  width: timeline,
+                  bottom: 0,
+                  child: IgnorePointer(child: _timeLines(window, timeline)),
+                ),
               Column(
                 children: [
                   SizedBox(
@@ -1611,6 +1153,23 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
     return KeyEventResult.ignored;
   }
 
+  Widget _timeLines(DirectGuideWindow window, double timeline) {
+    return Stack(
+      children: [
+        for (final mark in directGuideHalfHours(window))
+          Positioned(
+            left: directGuideFraction(window, mark) * timeline,
+            top: 0,
+            bottom: 0,
+            child: const SizedBox(
+              width: 1,
+              child: ColoredBox(color: Color(0x22FFFFFF)),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _timeHeader(DirectGuideWindow window, double timeline) {
     final marks = directGuideHalfHours(window);
     return Stack(
@@ -1666,45 +1225,60 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
                   children: [
                     Padding(
                       padding: EdgeInsets.only(
-                        right: channel.resolution == null &&
-                                channel.stackSize == null
-                            ? 0
-                            : 42,
+                        right: directGuideBadgeGutter(channel),
                       ),
                       child: Row(
                         children: [
-                          _Logo(url: channel.logoUrl, width: 36, height: 26),
-                          const SizedBox(width: 6),
+                          _Logo(
+                            url: channel.logoUrl,
+                            width: channelCol < 120 ? 26 : 36,
+                            height: channelCol < 120 ? 18 : 26,
+                          ),
+                          const SizedBox(width: 4),
                           Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if ((channel.number ?? '').isNotEmpty)
-                                  Text(
-                                    channel.number!,
+                            child: channelCol < 120
+                                ? Text(
+                                    directGuideChannelLabel(channel),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: selected
-                                          ? _nowLine
-                                          : Colors.white54,
+                                      color: Colors.white,
                                       fontSize: 11,
-                                      fontWeight: FontWeight.w700,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
                                     ),
+                                  )
+                                : Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if ((channel.number ?? '').isNotEmpty)
+                                        Text(
+                                          channel.number!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: selected
+                                                ? _nowLine
+                                                : Colors.white54,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      Text(
+                                        channel.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                Text(
-                                  channel.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
                           ),
                         ],
                       ),
@@ -1730,16 +1304,6 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
         Expanded(
           child: Stack(
             children: [
-              for (final mark in directGuideHalfHours(window))
-                Positioned(
-                  left: directGuideFraction(window, mark) * timeline,
-                  top: 0,
-                  bottom: 0,
-                  child: const SizedBox(
-                    width: 1,
-                    child: ColoredBox(color: Color(0x22FFFFFF)),
-                  ),
-                ),
               for (var i = 0; i < blocks.length; i++)
                 _programBlock(
                   block: blocks[i],
@@ -1796,6 +1360,7 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
         : live
         ? _cardLive
         : _card;
+    final detail = directGuideCellSecondLine(program: program, width: width);
     return Positioned(
       left: block.left(window) * timeline + 2,
       top: 4,
@@ -1811,10 +1376,9 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: focused ? const Color(0xFFBFDBFE) : Colors.white10,
-                width: focused ? 2 : 1,
-              ),
+              border: focused
+                  ? Border.all(color: const Color(0xFFBFDBFE), width: 2)
+                  : null,
             ),
             child: Stack(
               children: [
@@ -1824,23 +1388,28 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(
-                        program?.title ?? 'No guide data',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: past && !focused
-                              ? Colors.white54
-                              : Colors.white,
-                          fontWeight: focused
-                              ? FontWeight.w700
-                              : FontWeight.w600,
-                          fontSize: 12,
-                        ),
-                      ),
-                      if (width > 96 && program != null)
+                      if (directGuideCellShowsTitle(width))
                         Text(
-                          formatGuideTime(program.start),
+                          program?.title ?? 'No guide data',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: program == null
+                                ? Colors.white24
+                                : past && !focused
+                                ? Colors.white54
+                                : Colors.white,
+                            fontWeight: program == null
+                                ? FontWeight.w500
+                                : focused
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            fontSize: program == null ? 11 : 12,
+                          ),
+                        ),
+                      if (detail != null)
+                        Text(
+                          detail,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -1873,6 +1442,429 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
       ),
     );
   }
+}
+
+class DirectGuideHeader extends StatelessWidget {
+  final bool compact;
+  final DirectChannel? channel;
+  final DirectProgram? program;
+  final DateTime now;
+  final bool recording;
+  final VoidCallback? onPlay;
+  final VoidCallback? onToggleRecord;
+
+  const DirectGuideHeader({
+    super.key,
+    required this.compact,
+    required this.channel,
+    required this.program,
+    required this.now,
+    required this.recording,
+    this.onPlay,
+    this.onToggleRecord,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeFocus(
+      child: DecoratedBox(
+        key: const Key('direct-guide-hero'),
+        decoration: BoxDecoration(
+          color: _navyRaised,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked = compact && constraints.maxWidth < 460;
+              final logo = _GuideLogoPlate(
+                channel: channel,
+                width: stacked ? 72 : (compact ? 88 : 120),
+                height: stacked ? 48 : (compact ? 64 : 90),
+                onPlay: onPlay,
+              );
+              final copy = _GuideHeaderCopy(
+                compact: compact,
+                channel: channel,
+                program: program,
+                now: now,
+                recording: recording,
+                onPlay: onPlay,
+                onToggleRecord: onToggleRecord,
+              );
+              if (stacked) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(alignment: Alignment.centerLeft, child: logo),
+                    const SizedBox(height: 8),
+                    copy,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  logo,
+                  const SizedBox(width: 12),
+                  Expanded(child: copy),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GuideLogoPlate extends StatelessWidget {
+  final DirectChannel? channel;
+  final double width;
+  final double height;
+  final VoidCallback? onPlay;
+
+  const _GuideLogoPlate({
+    required this.channel,
+    required this.width,
+    required this.height,
+    required this.onPlay,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      key: const Key('direct-guide-logo'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onPlay,
+      child: _Logo(url: channel?.logoUrl, width: width, height: height),
+    );
+  }
+}
+
+class _GuideHeaderCopy extends StatelessWidget {
+  final bool compact;
+  final DirectChannel? channel;
+  final DirectProgram? program;
+  final DateTime now;
+  final bool recording;
+  final VoidCallback? onPlay;
+  final VoidCallback? onToggleRecord;
+
+  const _GuideHeaderCopy({
+    required this.compact,
+    required this.channel,
+    required this.program,
+    required this.now,
+    required this.recording,
+    required this.onPlay,
+    required this.onToggleRecord,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final program = this.program;
+    return GuideTmdbBinder(
+      query: program == null
+          ? null
+          : GuideQuery.resolve(
+              title: program.title,
+              episodeTitle: program.episodeTitle,
+              overview: program.overview,
+              season: program.seasonNumber,
+              episode: program.episodeNumber,
+              year: program.year,
+            ),
+      programImageUrl: program?.imageUrl,
+      builder: (context, hit) {
+        return _GuideHeaderFacts(
+          compact: compact,
+          channel: channel,
+          program: program,
+          now: now,
+          recording: recording,
+          onPlay: onPlay,
+          onToggleRecord: onToggleRecord,
+          hit: hit,
+        );
+      },
+    );
+  }
+}
+
+class _GuideHeaderFacts extends StatelessWidget {
+  final bool compact;
+  final DirectChannel? channel;
+  final DirectProgram? program;
+  final DateTime now;
+  final bool recording;
+  final VoidCallback? onPlay;
+  final VoidCallback? onToggleRecord;
+  final GuideTmdbHit? hit;
+
+  const _GuideHeaderFacts({
+    required this.compact,
+    required this.channel,
+    required this.program,
+    required this.now,
+    required this.recording,
+    required this.onPlay,
+    required this.onToggleRecord,
+    required this.hit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final program = this.program;
+    final facts = guidePlateCopy(
+      title: program?.title ?? '',
+      overview: program?.overview,
+      episodeTitle: program?.episodeTitle,
+      year: program?.year,
+      rating: program?.rating,
+      categories: program?.categories ?? const [],
+      actors: program?.actors ?? const [],
+      hit: hit,
+    );
+    final art = _programmeArt(hit, program, channel);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: _GuideHeaderText(
+            compact: compact,
+            channel: channel,
+            program: program,
+            now: now,
+            recording: recording,
+            onPlay: onPlay,
+            onToggleRecord: onToggleRecord,
+            facts: facts,
+          ),
+        ),
+        if (art != null) ...[
+          const SizedBox(width: 10),
+          _HeaderStill(art, compact: compact),
+        ],
+      ],
+    );
+  }
+}
+
+GuideFocusedArt? _programmeArt(
+  GuideTmdbHit? hit,
+  DirectProgram? program,
+  DirectChannel? channel,
+) {
+  final art = guideFocusedArt(hit: hit, programImageUrl: program?.imageUrl);
+  if (art == null || art.logo) return null;
+  final logo = channel?.logoUrl?.trim() ?? '';
+  if (logo.isNotEmpty && art.url.trim() == logo) return null;
+  return art;
+}
+
+class _HeaderStill extends StatelessWidget {
+  final GuideFocusedArt art;
+  final bool compact;
+
+  const _HeaderStill(this.art, {required this.compact});
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = art.wide;
+    return ClipRRect(
+      key: const Key('direct-guide-art'),
+      borderRadius: BorderRadius.circular(6),
+      child: GuideProgramArt(
+        url: art.url,
+        width: wide ? (compact ? 84 : 112) : (compact ? 48 : 64),
+        height: wide ? (compact ? 48 : 64) : (compact ? 72 : 90),
+        fit: BoxFit.cover,
+      ),
+    );
+  }
+}
+
+class _GuideHeaderText extends StatelessWidget {
+  final bool compact;
+  final DirectChannel? channel;
+  final DirectProgram? program;
+  final DateTime now;
+  final bool recording;
+  final VoidCallback? onPlay;
+  final VoidCallback? onToggleRecord;
+  final GuidePlateCopy facts;
+
+  const _GuideHeaderText({
+    required this.compact,
+    required this.channel,
+    required this.program,
+    required this.now,
+    required this.recording,
+    required this.onPlay,
+    required this.onToggleRecord,
+    required this.facts,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final program = this.program;
+    final channel = this.channel;
+    final episode = _shownEpisode(program, facts);
+    final code = program == null ? null : directProgramSeasonCode(program);
+    final episodeLine = [?episode, ?code].join('  ·  ');
+    final runtime = program == null ? null : directProgramRuntime(program);
+    final when = [
+      if (program != null) directProgramTimeRange(program),
+      ?runtime,
+    ].join('  ·  ');
+    final overview = facts.overview.trim();
+    final meta = facts.metaLine.trim();
+    final cast = facts.cast;
+    final quiet = const TextStyle(
+      color: Colors.white70,
+      fontSize: 12,
+      height: 1.25,
+    );
+    return Column(
+      key: const Key('direct-guide-copy'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onPlay,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                channel == null
+                    ? 'No channel'
+                    : directGuideChannelLabel(channel),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: compact ? 15 : 18,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                program?.title ?? 'No program information',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                  fontSize: compact ? 14 : 16,
+                ),
+              ),
+              if (episodeLine.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  episodeLine,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: quiet,
+                ),
+              ],
+              if (meta.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: quiet,
+                ),
+              ],
+              if (when.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  when,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: quiet,
+                ),
+              ],
+              if (overview.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  overview,
+                  maxLines: compact ? 3 : 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white60,
+                    fontSize: 13,
+                    height: 1.25,
+                  ),
+                ),
+              ],
+              if (cast.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  cast.join(', '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white38, fontSize: 12),
+                ),
+              ],
+              if (program != null) ...[
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    value: directProgramProgress(program, now),
+                    minHeight: 4,
+                    backgroundColor: Colors.white12,
+                    color: _accent,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (program != null) ...[
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _TypeTag(label: directProgramTypeTag(program)),
+              if (onToggleRecord != null)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 28),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: onToggleRecord,
+                  icon: Icon(
+                    Icons.fiber_manual_record,
+                    size: 14,
+                    color: recording ? const Color(0xFFEF4444) : Colors.white70,
+                  ),
+                  label: Text(recording ? 'Cancel' : 'Record'),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+String? _shownEpisode(DirectProgram? program, GuidePlateCopy facts) {
+  final fromGuide = program?.episodeTitle?.trim() ?? '';
+  if (fromGuide.isNotEmpty && fromGuide != (program?.title.trim() ?? '')) {
+    return fromGuide;
+  }
+  final extra = facts.extraEpisodeTitle?.trim() ?? '';
+  if (extra.isEmpty) return null;
+  return extra;
 }
 
 class _IconFocusButton extends StatefulWidget {

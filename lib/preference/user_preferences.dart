@@ -3248,9 +3248,8 @@ class UserPreferences extends ChangeNotifier {
     defaultValue: false,
   );
 
-  /// Muted picture in the live guide. On by default. Device-local: a TV
-  /// that cannot spare a decoder should be able to turn it off without
-  /// changing every other screen.
+  /// Retired. The live guide no longer starts a preview player. The key
+  /// stays so an old stored value is not treated as unknown.
   static final guidePreviewVideo = Preference(
     key: 'pref_guide_preview_video',
     defaultValue: true,

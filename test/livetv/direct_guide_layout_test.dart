@@ -326,4 +326,62 @@ void main() {
     expect(formatGuideDate(DateTime(2026, 10, 22, 14, 46)), 'Thu, Oct 22');
     expect(directProgramTimeRange(program), '2:00 PM – 3:00 PM');
   });
+
+  test(
+    'channel rail label is one line and the badge gutter is only when needed',
+    () {
+      expect(
+        directGuideChannelLabel(
+          _channel(id: 'espn', name: 'ESPN', number: '12'),
+        ),
+        '12  ESPN',
+      );
+      expect(directGuideChannelLabel(_channel(id: 'cnn', name: 'CNN')), 'CNN');
+      final plain = _channel(id: 'cnn', name: 'CNN');
+      expect(directGuideBadgeGutter(plain), 0);
+      expect(
+        directGuideBadgeGutter(
+          DirectChannel(
+            id: 'hd',
+            sourceId: 'src',
+            name: 'HD',
+            streamUrl: 'http://example.test/hd',
+            resolution: '1080p',
+          ),
+        ),
+        34,
+      );
+    },
+  );
+
+  test('a wide cell second line is the episode, not only the start time', () {
+    final episode = DirectProgram(
+      id: 'ep',
+      channelKey: 'a',
+      title: 'The Office',
+      episodeTitle: 'The Meeting',
+      seasonNumber: 6,
+      episodeNumber: 19,
+      start: DateTime(2026, 10, 22, 14),
+      end: DateTime(2026, 10, 22, 14, 30),
+    );
+    expect(directProgramSeasonCode(episode), 'S06E19');
+    expect(directGuideCellDetail(episode), 'The Meeting · S06E19');
+    expect(
+      directGuideCellSecondLine(program: episode, width: 120),
+      'The Meeting · S06E19',
+    );
+    expect(directGuideCellSecondLine(program: episode, width: 50), isNull);
+    expect(directGuideCellShowsTitle(39), isFalse);
+    expect(directGuideCellShowsTitle(40), isTrue);
+
+    final timed = _program(
+      id: 'plain',
+      channelId: 'a',
+      start: DateTime(2026, 10, 22, 14),
+      end: DateTime(2026, 10, 22, 15),
+    );
+    expect(directGuideCellSecondLine(program: timed, width: 120), '2:00 PM');
+    expect(directProgramRuntime(timed), '1 hr');
+  });
 }

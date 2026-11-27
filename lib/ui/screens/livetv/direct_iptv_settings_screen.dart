@@ -6,7 +6,6 @@ import 'package:get_it/get_it.dart';
 
 import '../../../direct_iptv/direct_iptv_catalog.dart';
 import '../../../direct_iptv/models.dart';
-import '../../../preference/user_preferences.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../widgets/adaptive/adaptive_dialog.dart';
 import '../../widgets/focus/dpad_focus_marker.dart';
@@ -91,13 +90,7 @@ class _DirectIptvSettingsScreenState extends State<DirectIptvSettingsScreen> {
       ),
       body: !_catalog.loaded
           ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                if (GetIt.instance.isRegistered<UserPreferences>())
-                  const _GuidePreviewSwitch(),
-                Expanded(child: _sourceList(sources)),
-              ],
-            ),
+          : _sourceList(sources),
     );
   }
 
@@ -144,35 +137,6 @@ class _DirectIptvSettingsScreenState extends State<DirectIptvSettingsScreen> {
                 icon: const Icon(Icons.refresh),
               ),
         onTap: () => unawaited(_edit(source)),
-      ),
-    );
-  }
-}
-
-class _GuidePreviewSwitch extends StatefulWidget {
-  const _GuidePreviewSwitch();
-
-  @override
-  State<_GuidePreviewSwitch> createState() => _GuidePreviewSwitchState();
-}
-
-class _GuidePreviewSwitchState extends State<_GuidePreviewSwitch> {
-  @override
-  Widget build(BuildContext context) {
-    final prefs = GetIt.instance<UserPreferences>();
-    final enabled = prefs.get(UserPreferences.guidePreviewVideo);
-    return DpadFocusMarker(
-      child: SwitchListTile(
-        secondary: const Icon(Icons.live_tv),
-        title: const Text('Guide preview video'),
-        subtitle: const Text(
-          'Muted picture of the focused channel in the live guide',
-        ),
-        value: enabled,
-        onChanged: (value) {
-          unawaited(prefs.set(UserPreferences.guidePreviewVideo, value));
-          setState(() {});
-        },
       ),
     );
   }
