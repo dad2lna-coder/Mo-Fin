@@ -3046,17 +3046,20 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
                 query: _tmdbQuery(_currentProgram),
                 builder: (context, hit) {
                   final program = _currentProgram;
-                  final overview = hit != null && hit.displayOverview.isNotEmpty
-                      ? hit.displayOverview
-                      : (program?.overview ?? '');
-                  final episodeName = hit?.episodeName;
-                  final showEpisode =
-                      episodeName != null &&
-                      episodeName.isNotEmpty &&
-                      episodeName != program?.name &&
-                      episodeName != program?.episodeTitle;
-                  final meta = hit?.metaLine ?? '';
-                  final cast = hit?.cast ?? const <String>[];
+                  final facts = guidePlateCopy(
+                    title: program?.name ?? '',
+                    overview: program?.overview,
+                    episodeTitle: program?.episodeTitle,
+                    year: _listingYear(program?.rawData['ProductionYear']),
+                    rating: program?.communityRating,
+                    categories: _listingNames(program?.rawData['Categories']),
+                    actors: _listingNames(program?.rawData['Actors']),
+                    hit: hit,
+                  );
+                  final overview = facts.overview;
+                  final episodeName = facts.extraEpisodeTitle;
+                  final meta = facts.metaLine;
+                  final cast = facts.cast;
                   final imageUrl = hit?.imageUrl;
                   return Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -3099,9 +3102,9 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                            if (showEpisode)
+                            if (episodeName != null)
                               Text(
-                                episodeName!,
+                                episodeName,
                                 style: const TextStyle(
                                   color: Colors.white70,
                                   fontSize: AppTypography.fontSizeSm,
@@ -4191,4 +4194,29 @@ class _FeedPickerButton extends StatelessWidget {
       ),
     );
   }
+}
+
+int? _listingYear(Object? value) {
+  final int? year;
+  if (value is int) {
+    year = value;
+  } else if (value is num) {
+    year = value.toInt();
+  } else {
+    year = int.tryParse(value?.toString() ?? '');
+  }
+  if (year == null || year < 1) return null;
+  return year;
+}
+
+List<String> _listingNames(Object? value) {
+  if (value is! List) return const [];
+  final names = <String>[];
+  for (final entry in value) {
+    final name = entry.toString().trim();
+    if (name.isEmpty) continue;
+    names.add(name);
+    if (names.length == 4) break;
+  }
+  return names;
 }

@@ -1345,19 +1345,24 @@ class _DirectIptvGuideScreenState extends State<DirectIptvGuideScreen>
             channelLogoUrl: channel?.logoUrl,
             embedArt: true,
             builder: (context, hit) {
-              final overview = hit?.displayOverview.isNotEmpty == true
-                  ? hit!.displayOverview
-                  : (program?.overview ?? '');
-              final meta = hit?.metaLine ?? '';
-              final cast = hit?.cast ?? const <String>[];
-              final episodeName = hit?.episodeName;
+              final facts = guidePlateCopy(
+                title: program?.title ?? '',
+                overview: program?.overview,
+                episodeTitle: program?.episodeTitle,
+                year: program?.year,
+                rating: program?.rating,
+                categories: program?.categories ?? const [],
+                actors: program?.actors ?? const [],
+                hit: hit,
+              );
+              final overview = facts.overview;
+              final meta = facts.metaLine;
+              final cast = facts.cast;
+              final episodeName = facts.extraEpisodeTitle;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (episodeName != null &&
-                      episodeName.isNotEmpty &&
-                      episodeName != program?.title &&
-                      episodeName != program?.episodeTitle)
+                  if (episodeName != null)
                     Text(
                       episodeName,
                       maxLines: 1,

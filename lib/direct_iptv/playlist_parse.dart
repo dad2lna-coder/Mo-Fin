@@ -155,6 +155,8 @@ class ParsedXmltvProgramme {
   final int? year;
   final DateTime? originalAirDate;
   final String? imageUrl;
+  final double? rating;
+  final List<String> actors;
 
   const ParsedXmltvProgramme({
     required this.channelId,
@@ -169,6 +171,8 @@ class ParsedXmltvProgramme {
     this.year,
     this.originalAirDate,
     this.imageUrl,
+    this.rating,
+    this.actors = const [],
   });
 }
 
@@ -364,6 +368,8 @@ class XmltvScan {
         year: parseXmltvYear(dateText),
         originalAirDate: parseXmltvAirDate(dateText),
         imageUrl: _iconSrc(inner),
+        rating: _starRating(inner),
+        actors: _creditsActors(inner),
       ),
     );
   }
@@ -742,23 +748,7 @@ DirectIptvSnapshot assembleSnapshot({
   for (final programme in parsedProgrammes) {
     final channelId = byTvgId[programme.channelId];
     if (channelId == null) continue;
-    programs.add(
-      DirectProgram(
-        id: '$channelId|${programme.start.toUtc().toIso8601String()}',
-        channelKey: channelId,
-        title: programme.title,
-        start: programme.start,
-        end: programme.end,
-        overview: programme.overview,
-        episodeTitle: programme.episodeTitle,
-        seasonNumber: programme.seasonNumber,
-        episodeNumber: programme.episodeNumber,
-        categories: programme.categories,
-        year: programme.year,
-        originalAirDate: programme.originalAirDate,
-        imageUrl: programme.imageUrl,
-      ),
-    );
+    programs.add(_programFromXml(programme, channelId));
   }
 
   return DirectIptvSnapshot(
@@ -808,23 +798,7 @@ DirectIptvSnapshot _snapshotFromXmlChannels({
   for (final programme in programmes) {
     final channelId = byTvgId[programme.channelId];
     if (channelId == null) continue;
-    programs.add(
-      DirectProgram(
-        id: '$channelId|${programme.start.toUtc().toIso8601String()}',
-        channelKey: channelId,
-        title: programme.title,
-        start: programme.start,
-        end: programme.end,
-        overview: programme.overview,
-        episodeTitle: programme.episodeTitle,
-        seasonNumber: programme.seasonNumber,
-        episodeNumber: programme.episodeNumber,
-        categories: programme.categories,
-        year: programme.year,
-        originalAirDate: programme.originalAirDate,
-        imageUrl: programme.imageUrl,
-      ),
-    );
+    programs.add(_programFromXml(programme, channelId));
   }
   return DirectIptvSnapshot(
     sourceId: source.id,
@@ -978,6 +952,75 @@ SeasonEpisode? _episodeNumbering(String inner) {
     fallback ??= parsed;
   }
   return fallback;
+}
+
+String? _elementBody(String inner, String tag) {
+  final match = RegExp(
+    '<$tag\\b[^>]*>(.*?)</$tag>',
+    caseSensitive: false,
+    dotAll: true,
+  ).firstMatch(inner);
+  return match?.group(1);
+}
+
+/// Actors inside `<credits>` only. A director, or an `<actor>` left outside
+/// credits, is not a cast list. Four names is the plate cap.
+List<String> _creditsActors(String inner) {
+  final credits = _elementBody(inner, 'credits');
+  if (credits == null) return const [];
+  final names = _allTags(credits, 'actor');
+  if (names.length <= 4) return names;
+  return names.sublist(0, 4);
+}
+
+double? _starRating(String inner) {
+  final block = _elementBody(inner, 'star-rating');
+  if (block == null) return null;
+  return parseXmltvStarRating(_firstTag(block, 'value'));
+}
+
+/// `8.2/10` or a bare 0–10 number. Content ratings and other scales are not
+/// star ratings, and a zero is a missing score.
+double? parseXmltvStarRating(String? text) {
+  if (text == null) return null;
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return null;
+  final slash = RegExp(
+    r'^(\d+(?:\.\d+)?)\s*/\s*10(?:\.0+)?$',
+  ).firstMatch(trimmed);
+  final double? score;
+  if (slash != null) {
+    score = double.tryParse(slash.group(1)!);
+  } else if (trimmed.contains('/')) {
+    return null;
+  } else {
+    score = double.tryParse(trimmed);
+  }
+  if (score == null || score <= 0 || score > 10) return null;
+  return score;
+}
+
+DirectProgram _programFromXml(
+  ParsedXmltvProgramme programme,
+  String channelId,
+) {
+  return DirectProgram(
+    id: '$channelId|${programme.start.toUtc().toIso8601String()}',
+    channelKey: channelId,
+    title: programme.title,
+    start: programme.start,
+    end: programme.end,
+    overview: programme.overview,
+    episodeTitle: programme.episodeTitle,
+    seasonNumber: programme.seasonNumber,
+    episodeNumber: programme.episodeNumber,
+    categories: programme.categories,
+    year: programme.year,
+    originalAirDate: programme.originalAirDate,
+    imageUrl: programme.imageUrl,
+    rating: programme.rating,
+    actors: programme.actors,
+  );
 }
 
 String? _firstTag(String inner, String tag) {

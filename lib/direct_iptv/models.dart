@@ -301,6 +301,12 @@ class DirectProgram {
   final DateTime? originalAirDate;
   final String? imageUrl;
 
+  /// XMLTV `star-rating`, on a 0–10 scale. Absent when the guide had none.
+  final double? rating;
+
+  /// Actors from XMLTV `credits`, at most four. Empty when the guide had none.
+  final List<String> actors;
+
   const DirectProgram({
     required this.id,
     required this.channelKey,
@@ -315,6 +321,8 @@ class DirectProgram {
     this.year,
     this.originalAirDate,
     this.imageUrl,
+    this.rating,
+    this.actors = const [],
   });
 
   bool airsAt(DateTime moment) =>
@@ -335,6 +343,8 @@ class DirectProgram {
     if (originalAirDate != null)
       'originalAirDate': _airDateText(originalAirDate!),
     if (imageUrl != null) 'imageUrl': imageUrl,
+    if (rating != null) 'rating': rating,
+    if (actors.isNotEmpty) 'actors': actors,
   };
 
   factory DirectProgram.fromJson(Map<String, dynamic> json) {
@@ -354,6 +364,8 @@ class DirectProgram {
       year: _asInt(json['year']),
       originalAirDate: _airDate(json['originalAirDate']),
       imageUrl: _optionalText(json['imageUrl']),
+      rating: _asRating(json['rating']),
+      actors: _nameList(json['actors']),
     );
   }
 }
@@ -420,6 +432,32 @@ int? _asInt(dynamic value) {
   if (value is num) return value.toInt();
   if (value is String) return int.tryParse(value);
   return null;
+}
+
+/// A stored star rating. Zero, negative, and anything above 10 are not ratings.
+double? _asRating(dynamic value) {
+  final double? score;
+  if (value is num) {
+    score = value.toDouble();
+  } else if (value is String) {
+    score = double.tryParse(value.trim());
+  } else {
+    return null;
+  }
+  if (score == null || score <= 0 || score > 10) return null;
+  return score;
+}
+
+List<String> _nameList(dynamic value, {int max = 4}) {
+  if (value is! List) return const [];
+  final names = <String>[];
+  for (final entry in value) {
+    final name = entry?.toString().trim() ?? '';
+    if (name.isEmpty) continue;
+    names.add(name);
+    if (names.length >= max) break;
+  }
+  return names;
 }
 
 String? _optionalText(dynamic value) {

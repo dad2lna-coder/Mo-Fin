@@ -46,6 +46,10 @@ GuideProgram guideProgramFromDirect(DirectProgram program) {
       if (program.seasonNumber != null)
         'ParentIndexNumber': program.seasonNumber,
       if (program.episodeNumber != null) 'IndexNumber': program.episodeNumber,
+      if (program.year != null) 'ProductionYear': program.year,
+      if (program.rating != null) 'CommunityRating': program.rating,
+      if (program.categories.isNotEmpty) 'Categories': program.categories,
+      if (program.actors.isNotEmpty) 'Actors': program.actors,
       'MoonfinDirectSource': true,
     },
   );

@@ -134,6 +134,120 @@ class GuideTmdbHit {
   }
 }
 
+/// What the focused guide plate and the player overlay actually draw.
+///
+/// The programme's own year, rating, categories, cast, and a real overview
+/// stay. A TMDB hit fills only what the guide left out: a thin or placeholder
+/// description, a missing year, rating, category line, cast, or episode name.
+class GuidePlateCopy {
+  final String overview;
+  final String metaLine;
+  final List<String> cast;
+  final String? extraEpisodeTitle;
+
+  const GuidePlateCopy({
+    required this.overview,
+    required this.metaLine,
+    required this.cast,
+    this.extraEpisodeTitle,
+  });
+}
+
+const guideOverviewFillBelow = 40;
+
+const _overviewPlaceholders = {
+  'description unavailable',
+  'no description',
+  'no description available',
+  'no information',
+  'no information available',
+  'not available',
+  'n/a',
+  'na',
+  'none',
+  'tbd',
+  'tba',
+  'unavailable',
+  'unknown',
+};
+
+bool guideOverviewIsThin(String? text) {
+  final raw = (text ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (raw.isEmpty || _overviewPlaceholders.contains(raw.toLowerCase())) {
+    return true;
+  }
+  return raw.length < guideOverviewFillBelow;
+}
+
+GuidePlateCopy guidePlateCopy({
+  String title = '',
+  String? overview,
+  String? episodeTitle,
+  int? year,
+  double? rating,
+  List<String> categories = const [],
+  List<String> actors = const [],
+  GuideTmdbHit? hit,
+}) {
+  final guideOverview = (overview ?? '').trim();
+  final tmdbOverview = hit?.displayOverview.trim() ?? '';
+  final shownOverview =
+      guideOverviewIsThin(guideOverview) &&
+          tmdbOverview.length > guideOverview.length
+      ? tmdbOverview
+      : guideOverview;
+
+  final shownYear = year ?? hit?.year;
+  final guideRating = rating != null && rating > 0 && rating <= 10
+      ? rating
+      : null;
+  final hitRating = hit?.rating;
+  final shownRating =
+      guideRating ?? (hitRating != null && hitRating > 0 ? hitRating : null);
+  final guideCategories = [
+    for (final category in categories.take(3))
+      if (category.trim().isNotEmpty) category.trim(),
+  ];
+  final genres = guideCategories.isNotEmpty
+      ? guideCategories
+      : [
+          for (final genre in (hit?.genres ?? const <String>[]).take(3))
+            if (genre.trim().isNotEmpty) genre.trim(),
+        ];
+  final meta = <String>[
+    if (shownYear != null) '$shownYear',
+    if (shownRating != null) shownRating.toStringAsFixed(1),
+    if (genres.isNotEmpty) genres.join(', '),
+  ];
+
+  final guideCast = [
+    for (final name in actors.take(4))
+      if (name.trim().isNotEmpty) name.trim(),
+  ];
+  final cast = guideCast.isNotEmpty
+      ? guideCast
+      : [
+          for (final name in (hit?.cast ?? const <String>[]).take(4))
+            if (name.trim().isNotEmpty) name.trim(),
+        ];
+
+  final guideEpisode = (episodeTitle ?? '').trim();
+  final tmdbEpisode = hit?.episodeName?.trim() ?? '';
+  final extra =
+      guideEpisode.isEmpty &&
+          tmdbEpisode.isNotEmpty &&
+          tmdbEpisode != title.trim()
+      ? tmdbEpisode
+      : null;
+
+  return GuidePlateCopy(
+    overview: shownOverview,
+    metaLine: meta.join(' · '),
+    cast: cast,
+    extraEpisodeTitle: extra,
+  );
+}
+
 /// A stored lookup, including a confident miss so the same title is not
 /// fetched again for [ttl].
 class GuideTmdbCache {

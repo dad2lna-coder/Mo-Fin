@@ -380,6 +380,83 @@ void main() {
       expect(peak, 4);
     });
   });
+
+  group('guide plate', () {
+    const hit = GuideTmdbHit(
+      id: 1,
+      mediaType: 'tv',
+      title: 'The Office',
+      year: 2005,
+      rating: 8.6,
+      genres: ['Comedy'],
+      overview:
+          'A mockumentary about a paper company that runs much longer than the guide blurb.',
+      cast: ['Someone Else', 'Another'],
+      episodeName: 'Stress Relief',
+      episodeOverview:
+          'Dwight stages a fire drill and the office does not take it well at all.',
+    );
+
+    test('a guide rating, cast, and overview show with no tmdb hit', () {
+      final facts = guidePlateCopy(
+        title: 'The Office',
+        overview:
+            'A meeting runs long and nobody wants to be the one who says so.',
+        episodeTitle: 'The Meeting',
+        year: 2009,
+        rating: 8.2,
+        categories: ['Series', 'Comedy'],
+        actors: ['Steve Carell', 'John Krasinski'],
+      );
+      expect(facts.metaLine, '2009 · 8.2 · Series, Comedy');
+      expect(facts.cast, ['Steve Carell', 'John Krasinski']);
+      expect(
+        facts.overview,
+        'A meeting runs long and nobody wants to be the one who says so.',
+      );
+      expect(facts.extraEpisodeTitle, isNull);
+    });
+
+    test('tmdb fills gaps and does not replace a real overview or cast', () {
+      final kept = guidePlateCopy(
+        title: 'The Office',
+        overview:
+            'A meeting runs long and nobody wants to be the one who says so.',
+        episodeTitle: 'The Meeting',
+        year: 2009,
+        rating: 8.2,
+        categories: ['Comedy'],
+        actors: ['Steve Carell'],
+        hit: hit,
+      );
+      expect(kept.overview, contains('meeting runs long'));
+      expect(kept.metaLine, '2009 · 8.2 · Comedy');
+      expect(kept.cast, ['Steve Carell']);
+      expect(kept.extraEpisodeTitle, isNull);
+
+      final filled = guidePlateCopy(
+        title: 'The Office',
+        overview: 'No description',
+        hit: hit,
+      );
+      expect(filled.overview, hit.episodeOverview);
+      expect(filled.metaLine, '2005 · 8.6 · Comedy');
+      expect(filled.cast, hit.cast);
+      expect(filled.extraEpisodeTitle, 'Stress Relief');
+
+      final shortStays = guidePlateCopy(
+        title: 'Heat',
+        overview: 'A short line.',
+        hit: const GuideTmdbHit(
+          id: 2,
+          mediaType: 'movie',
+          title: 'Heat',
+          overview: 'Shorter',
+        ),
+      );
+      expect(shortStays.overview, 'A short line.');
+    });
+  });
 }
 
 Future<void> _until(bool Function() done) async {

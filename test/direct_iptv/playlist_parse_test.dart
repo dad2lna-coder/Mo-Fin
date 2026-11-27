@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/direct_iptv/direct_guide.dart';
 import 'package:moonfin/direct_iptv/models.dart';
 import 'package:moonfin/direct_iptv/mofin_report.dart';
 import 'package:moonfin/direct_iptv/playlist_parse.dart';
@@ -131,6 +132,98 @@ https://dispatch/stream/7.ts
     expect(programmes[3].year, isNull);
     expect(programmes[3].originalAirDate, isNull);
     expect(parseXmltvYear('1995-12-15'), 1995);
+  });
+
+  test('xmltv star-rating and credits fill the programme and survive json', () {
+    const amp =
+        '&'
+        'amp;';
+    const xml =
+        '<tv>'
+        '<programme start="20261021120000 +0000" stop="20261021130000 +0000" channel="hbo">'
+        '<title>The Office</title>'
+        '<sub-title>The Meeting</sub-title>'
+        '<desc>A meeting runs long and nobody wants to be the one who says so.</desc>'
+        '<date>2009</date>'
+        '<category>Series</category><category>Comedy</category>'
+        '<credits>'
+        '<director>Ken Kwapis</director>'
+        '<actor>Steve Carell</actor>'
+        '<actor>John Krasinski</actor>'
+        '<actor>Jenna Fischer</actor>'
+        '<actor>Rainn Wilson</actor>'
+        '<actor>Ed Helms</actor>'
+        '</credits>'
+        '<actor>Not In Credits</actor>'
+        '<rating><value>TV-14</value></rating>'
+        '<star-rating><value>8.2/10</value></star-rating>'
+        '<value>9.9/10</value>'
+        '</programme>'
+        '<programme start="20261021130000 +0000" stop="20261021140000 +0000" channel="hbo">'
+        '<title>Zero</title><star-rating><value>0/10</value></star-rating></programme>'
+        '<programme start="20261021140000 +0000" stop="20261021150000 +0000" channel="hbo">'
+        '<title>Bare</title><star-rating><value>9.1</value></star-rating></programme>'
+        '<programme start="20261021150000 +0000" stop="20261021160000 +0000" channel="hbo">'
+        '<title>Scale</title><star-rating><value>4/5</value></star-rating></programme>'
+        '<programme start="20261021160000 +0000" stop="20261021170000 +0000" channel="hbo">'
+        '<title>High</title><star-rating><value>11</value></star-rating></programme>'
+        '<programme start="20261021170000 +0000" stop="20261021180000 +0000" channel="hbo">'
+        '<title>Named</title><credits><actor>Amy $amp Poehler</actor></credits></programme>'
+        '</tv>';
+    final programmes = parseXmltv(xml);
+    expect(programmes[0].rating, 8.2);
+    expect(programmes[0].actors, [
+      'Steve Carell',
+      'John Krasinski',
+      'Jenna Fischer',
+      'Rainn Wilson',
+    ]);
+    expect(programmes[0].year, 2009);
+    expect(programmes[1].rating, isNull);
+    expect(programmes[2].rating, 9.1);
+    expect(programmes[3].rating, isNull);
+    expect(programmes[4].rating, isNull);
+    expect(programmes[5].actors, ['Amy & Poehler']);
+    expect(parseXmltvStarRating('8.2 / 10'), 8.2);
+    expect(parseXmltvStarRating('TV-14'), isNull);
+
+    final source = DirectIptvSource(
+      id: 'src',
+      name: 'Free',
+      kind: DirectIptvKind.m3u,
+      baseUrl: 'http://free.test',
+    );
+    final snapshot = assembleSnapshot(
+      source: source,
+      m3u: '#EXTM3U\n#EXTINF:-1 tvg-id="hbo",HBO\nhttp://free.test/hbo.ts\n',
+      epg: xml,
+      fetchedAt: DateTime.utc(2026, 10, 21, 12),
+    );
+    final program = snapshot.programs.first;
+    expect(program.rating, 8.2);
+    expect(program.actors, hasLength(4));
+    final restored = DirectProgram.fromJson(program.toJson());
+    expect(restored.rating, 8.2);
+    expect(restored.actors, program.actors);
+    expect(program.toJson().containsKey('rating'), isTrue);
+
+    final older = DirectProgram.fromJson({
+      'id': 'a',
+      'channelKey': 'c',
+      'title': 'T',
+      'start': '2026-10-21T12:00:00.000Z',
+      'end': '2026-10-21T13:00:00.000Z',
+    });
+    expect(older.rating, isNull);
+    expect(older.actors, isEmpty);
+    expect(older.toJson().containsKey('rating'), isFalse);
+    expect(older.toJson().containsKey('actors'), isFalse);
+
+    final guide = guideProgramFromDirect(program);
+    expect(guide.communityRating, 8.2);
+    expect(guide.rawData['ProductionYear'], 2009);
+    expect(guide.rawData['Actors'], program.actors);
+    expect(guide.rawData['Categories'], ['Series', 'Comedy']);
   });
 
   test('a relative rendition resolves against the url after the redirect', () {
