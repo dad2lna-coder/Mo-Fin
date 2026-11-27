@@ -330,7 +330,7 @@ TIME_RE = re.compile(rb"^\s*(\d{14})(?:\s*([+-])(\d{2}):?(\d{2}))?")
 CHANNEL_ID_RE = re.compile(rb'<channel\s[^>]*\bid\s*=\s*"([^"]*)"')
 CHILD_RE = re.compile(rb"<([a-zA-Z-]+)\b([^>]*?)(/>|>(.*?)</\1\s*>)", re.S)
 KEEP_CHILDREN = {b"title", b"sub-title", b"desc", b"category", b"episode-num", b"date",
-                 b"icon", b"rating", b"series-id",
+                 b"icon", b"rating", b"series-id", b"credits", b"star-rating",
                  b"live", b"new", b"premiere", b"previously-shown"}
 DROP_EPISODE = re.compile(rb'system\s*=\s*"(?:pluto|original-air-date)"')
 GAP_RE = re.compile(rb">\s+<")
@@ -633,6 +633,7 @@ class Provider:
     def _refresh(self):
         t0 = time.time()
         notes, errors = [], []
+        replaced_guide = False
         try:
             got = self._list()
             if got is not None:
@@ -660,6 +661,7 @@ class Provider:
                         notes.append("guide kept last-known-good %d (refresh %d)" % (old_n, new_n))
                     else:
                         self.guide_ids, self.progs, self.guide_etag = ids, progs, etag
+                        replaced_guide = True
                         notes.append("guide %d ch %d prog" % (len(self.guide_ids),
                                                               sum(len(v) for v in self.progs.values())))
                 else:
@@ -679,6 +681,9 @@ class Provider:
             provider_meta(self)   # warm language/genre detection so the picker opens fast
         except Exception as e:
             log("%s meta %s: %s" % (self.key, type(e).__name__, e))
+        # Guide is already servable. TMDB, if a key is set, fills gaps later.
+        if replaced_guide:
+            schedule_tmdb_enrich(self)
 
     def maybe_refresh(self):
         now = time.time()
@@ -3291,6 +3296,980 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
+# --- TMDB guide enrichment -------------------------------------------------------
+# Optional. TMDB_API_KEY comes only from the environment. Empty means the guide
+# is served exactly as slimmed. A confident title match fills gaps; it never
+# replaces a good title, description, or icon. Lookups run after the guide is
+# already stored, then the programme map is swapped. The key is never logged,
+# never written into the guide, and never stored in the cache.
+TMDB_TTL = 24 * 3600
+TMDB_CACHE_MAX = 2000
+TMDB_CACHE_BYTES = 2 * 1024 * 1024
+TMDB_MAX_INFLIGHT = 2
+TMDB_MIN_INTERVAL = 0.25
+TMDB_FAIL_TTL = 900
+DESC_FILL_BELOW = 40
+TMDB_CAST_MAX = 4
+GUIDE_TITLE_CONFIDENT = 0.88
+_TMDB_MISSING = object()
+_TMDB_LOGGED = set()
+TMDB_FETCH = None  # tests: (path, query_without_key) -> dict | None
+TMDB_CACHE = None
+TMDB_CACHE_LOCK = threading.Lock()
+
+_BROADCAST_PREFIX = re.compile(r"^(?:new|live|repeat|premiere|encore)\s*:\s*", re.I)
+_QUALITY_PAREN = re.compile(r"\((?:hd|sd|uhd|hdr|4k|2160p|1080p|720p|480p|hdtv)\)", re.I)
+_QUALITY_WORD = re.compile(r"\b(?:hd|sd|uhd|hdr|hdtv)\b", re.I)
+_SE_COMPACT = re.compile(r"\bS\d{1,2}\s*[:x.]?\s*E\d{1,3}\b", re.I)
+_SE_CROSS = re.compile(r"\b\d{1,2}\s*x\s*\d{1,3}\b")
+_SE_WORDS = re.compile(r"\bseason\s+\d{1,2}\s+episode\s+\d{1,3}\b", re.I)
+_YEAR_PAREN = re.compile(r"\((?:19|20)\d{2}\)")
+_APOSTROPHE = re.compile(r"['\u2019]")
+_NON_ALNUM = re.compile(r"[^A-Za-z0-9]+")
+_WS = re.compile(r"\s+")
+_YEAR_EXTRACT = re.compile(r"\(((?:19|20)\d{2})\)")
+_SE_PARSE = re.compile(r"\bS(\d{1,2})\s*[:x.]?\s*E(\d{1,3})\b", re.I)
+_CROSS_PARSE = re.compile(r"\b(\d{1,2})\s*x\s*(\d{1,3})\b")
+_WORDS_PARSE = re.compile(r"\bseason\s+(\d{1,2})\s+episode\s+(\d{1,3})\b", re.I)
+_OK_IMAGE = re.compile(r"^https://image\.tmdb\.org/t/p/(?:w185|w300|w342)/[A-Za-z0-9_./-]+$")
+_DROP_TOKENS = {"the", "a", "an"}
+_DESC_PLACEHOLDERS = {
+    "description unavailable", "no description", "no description available",
+    "no information", "no information available", "not available", "n/a", "na",
+    "none", "tbd", "tba", "unavailable", "unknown",
+}
+
+
+def tmdb_key():
+    """The TMDB v3 key, or "" when enrichment must stay off. Never log this."""
+    return (os.environ.get("TMDB_API_KEY") or "").strip()
+
+
+def _tmdb_log_once(kind):
+    if kind in _TMDB_LOGGED:
+        return
+    _TMDB_LOGGED.add(kind)
+    log("tmdb " + kind)
+
+
+class _TmdbNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _TmdbGate:
+    """At most two TMDB calls at once, and no more than one start per 0.25s."""
+
+    def __init__(self):
+        self.sem = threading.BoundedSemaphore(TMDB_MAX_INFLIGHT)
+        self.lock = threading.Lock()
+        self.next_at = 0.0
+
+    def acquire(self):
+        self.sem.acquire()
+        with self.lock:
+            wait = self.next_at - time.time()
+            self.next_at = max(time.time(), self.next_at) + TMDB_MIN_INTERVAL
+        if wait > 0:
+            time.sleep(wait)
+
+    def release(self):
+        self.sem.release()
+
+
+TMDB_GATE = _TmdbGate()
+TMDB_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _TmdbNoRedirect())
+
+
+def clean_guide_title(raw):
+    """Broadcast tags and episode suffixes off. The show's case stays."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    text = _BROADCAST_PREFIX.sub("", text, count=1)
+    text = _QUALITY_PAREN.sub(" ", text)
+    text = _QUALITY_WORD.sub(" ", text)
+    text = _SE_COMPACT.sub(" ", text)
+    text = _SE_CROSS.sub(" ", text)
+    text = _SE_WORDS.sub(" ", text)
+    text = _YEAR_PAREN.sub(" ", text)
+    text = _APOSTROPHE.sub("", text)
+    text = _NON_ALNUM.sub(" ", text)
+    return _WS.sub(" ", text).strip()
+
+
+def normalize_guide_title(raw):
+    return clean_guide_title(raw).lower()
+
+
+def extract_guide_year(raw):
+    """`(1999)` only. A bare year can be the title itself."""
+    match = _YEAR_EXTRACT.search(raw or "")
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def parse_season_episode(raw):
+    """`S6E19`, `S06 E19`, `6x19`, `Season 6 Episode 19` -> (season, episode)."""
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    match = _SE_PARSE.search(text)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    match = _CROSS_PARSE.search(text)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    match = _WORDS_PARSE.search(text)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    return None
+
+
+def parse_episode_num(raw, system=""):
+    """XMLTV episode-num. xmltv_ns is zero-based (`5.18.` is season 6 episode 19)."""
+    if raw is None:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    kind = (system or "").lower()
+    if kind == "xmltv_ns" or (not kind and "." in text):
+        parts = text.split(".")
+
+        def one_based(part):
+            part = part.strip()
+            if not part:
+                return None
+            try:
+                value = int(part)
+            except ValueError:
+                return None
+            if value < 0:
+                return None
+            return value + 1
+
+        season = one_based(parts[0]) if parts else None
+        episode = one_based(parts[1]) if len(parts) > 1 else None
+        if season is None and episode is None:
+            return None
+        return season, episode
+    return parse_season_episode(text)
+
+
+def _significant(normalized):
+    tokens = [tok for tok in normalized.split(" ") if tok and tok not in _DROP_TOKENS]
+    if tokens:
+        return tokens
+    return [tok for tok in normalized.split(" ") if tok]
+
+
+def _same_tokens(left, right):
+    return _significant(left) == _significant(right) and bool(_significant(left))
+
+
+def _dice(left, right):
+    if len(left) < 2 or len(right) < 2:
+        return 0.0
+    counts = {}
+    for i in range(len(left) - 1):
+        pair = left[i:i + 2]
+        counts[pair] = counts.get(pair, 0) + 1
+    overlap = 0
+    for i in range(len(right) - 1):
+        pair = right[i:i + 2]
+        have = counts.get(pair, 0)
+        if have:
+            counts[pair] = have - 1
+            overlap += 1
+    return (2.0 * overlap) / ((len(left) - 1) + (len(right) - 1))
+
+
+def title_match_score(query, candidate):
+    left = normalize_guide_title(query)
+    right = normalize_guide_title(candidate)
+    if not left or not right:
+        return 0.0
+    if left == right or _same_tokens(left, right):
+        return 1.0
+    return _dice(left, right)
+
+
+def _year_ok(query_year, candidate_year):
+    if query_year is None or candidate_year is None:
+        return True
+    return abs(query_year - candidate_year) <= 1
+
+
+def titles_confidently_match(query, candidate, query_year=None, candidate_year=None):
+    """True only when both names are the same show. A spin-off or the wrong year is not."""
+    left = normalize_guide_title(query)
+    right = normalize_guide_title(candidate)
+    if not left or not right:
+        return False
+    if not _year_ok(query_year, candidate_year):
+        return False
+    if left == right or _same_tokens(left, right):
+        return True
+    left_tokens = _significant(left)
+    right_tokens = _significant(right)
+    if not left_tokens or not right_tokens:
+        return False
+    if left_tokens[0] != right_tokens[0]:
+        return False
+    if len(right_tokens) > len(left_tokens):
+        return False
+    return title_match_score(query, candidate) >= GUIDE_TITLE_CONFIDENT
+
+
+def pick_guide_match(query, candidates):
+    """TV wins. A known season and episode never accepts a movie.
+    Two different shows at the same score is a miss, so the wrong poster is not used."""
+    needle = query.get("search") or ""
+    if not needle:
+        return None
+    has_episode = query.get("season") is not None and query.get("episode") is not None
+    groups = {"tv": [], "movie": []}
+    best = {"tv": -1.0, "movie": -1.0}
+    for cand in candidates or []:
+        kind = cand.get("media")
+        if kind not in ("tv", "movie"):
+            continue
+        if has_episode and kind != "tv":
+            continue
+        if not titles_confidently_match(needle, cand.get("title") or "",
+                                        query.get("year"), cand.get("year")):
+            continue
+        score = title_match_score(needle, cand.get("title") or "")
+        if score > best[kind]:
+            best[kind] = score
+            groups[kind] = [cand]
+        elif score == best[kind]:
+            groups[kind].append(cand)
+    for kind in ("tv", "movie"):
+        group = groups[kind]
+        if not group:
+            continue
+        if len({c.get("id") for c in group}) == 1:
+            return group[0]
+        return None
+    return None
+
+
+def guide_cache_key(query):
+    """Cleaned title, plus season and episode when either is known."""
+    title = normalize_guide_title(query.get("title") or "")
+    if not title:
+        return ""
+    season, episode = query.get("season"), query.get("episode")
+    if season is None and episode is None:
+        key = title
+    else:
+        key = "%s|%s|%s" % (title, "" if season is None else int(season),
+                            "" if episode is None else int(episode))
+    return "" if len(key) > 300 else key
+
+
+def _attrs(raw):
+    return {k.lower(): (a if a else b) for k, a, b in ATTR_RE.findall(raw or b"")}
+
+
+def _year_from_xml_date(raw):
+    if not raw or raw in JUNK_DATES or not DATE_OK.fullmatch(raw):
+        return None
+    try:
+        year = int(raw[:4])
+    except ValueError:
+        return None
+    if year < 1880 or year > 2100:
+        return None
+    return year
+
+
+def programme_query(inner):
+    """Fields the matcher and the gap filler both need. Title text is kept as-is."""
+    title = subtitle = desc = date = ""
+    categories = []
+    icon = credits = star = False
+    ep_ns = ep_other = None
+    for match in CHILD_RE.finditer(inner or b""):
+        tag = match.group(1).lower()
+        if tag == b"title" and not title:
+            title = xml_text(match.group(4))
+        elif tag == b"sub-title" and not subtitle:
+            subtitle = xml_text(match.group(4))
+        elif tag == b"desc" and not desc:
+            desc = xml_text(match.group(4))
+        elif tag == b"category":
+            text = xml_text(match.group(4))
+            if text:
+                categories.append(text)
+        elif tag == b"date" and not date:
+            raw = xml_text(match.group(4))
+            if raw not in JUNK_DATES and DATE_OK.fullmatch(raw):
+                date = raw
+        elif tag == b"icon" and not icon:
+            src = _attrs(match.group(2)).get(b"src", b"").strip()
+            if src:
+                icon = True
+        elif tag == b"credits":
+            if xml_text(match.group(4)):
+                credits = True
+        elif tag == b"star-rating":
+            star = True
+        elif tag == b"episode-num" and not DROP_EPISODE.search(match.group(2) or b""):
+            system = _attrs(match.group(2)).get(b"system", b"").decode("utf-8", "replace")
+            parsed = parse_episode_num(xml_text(match.group(4)), system)
+            if not parsed:
+                continue
+            if system.lower() == "xmltv_ns":
+                ep_ns = parsed
+            elif ep_other is None:
+                ep_other = parsed
+    chosen = ep_ns or ep_other
+    season = chosen[0] if chosen else None
+    episode = chosen[1] if chosen else None
+    from_title = parse_season_episode(title)
+    if from_title:
+        if season is None:
+            season = from_title[0]
+        if episode is None:
+            episode = from_title[1]
+    year = _year_from_xml_date(date) if date else None
+    if year is None:
+        year = extract_guide_year(title)
+    return {"title": title, "search": clean_guide_title(title), "subtitle": subtitle,
+            "desc": desc, "categories": categories, "date": date, "year": year, "icon": icon,
+            "credits": credits, "star": star, "season": season, "episode": episode}
+
+
+def _desc_is_thin(text):
+    raw = _WS.sub(" ", text or "").strip()
+    if not raw or raw.casefold() in _DESC_PLACEHOLDERS:
+        return True
+    return len(raw) < DESC_FILL_BELOW
+
+
+def programme_gaps(info):
+    gaps = []
+    if not info["icon"]:
+        gaps.append("icon")
+    if _desc_is_thin(info["desc"]):
+        gaps.append("desc")
+    if not info["categories"]:
+        gaps.append("category")
+    if not info["date"]:
+        gaps.append("date")
+    has_episode = info["season"] is not None and info["episode"] is not None
+    if has_episode and not info["subtitle"]:
+        gaps.append("subtitle")
+    if not info["credits"]:
+        gaps.append("credits")
+    if not info["star"]:
+        gaps.append("star")
+    return gaps
+
+
+def _scrub_text(text, key):
+    if not isinstance(text, str):
+        return ""
+    if key and len(key) >= 16 and key in text:
+        return ""
+    return text.strip()
+
+
+def _scrub_hit(hit, key):
+    if not isinstance(hit, dict):
+        return None
+
+    def scrub(value, limit):
+        return _scrub_text(value if isinstance(value, str) else "", key)[:limit]
+
+    genres, cast = [], []
+    for name in hit.get("genres") or []:
+        name = scrub(name, 40)
+        if name:
+            genres.append(name)
+        if len(genres) == 3:
+            break
+    for name in hit.get("cast") or []:
+        name = scrub(name, 80)
+        if name and name not in cast:
+            cast.append(name)
+        if len(cast) == TMDB_CAST_MAX:
+            break
+    poster, still = scrub(hit.get("poster") or "", 200), scrub(hit.get("still") or "", 200)
+    if not _OK_IMAGE.match(poster):
+        poster = ""
+    if not _OK_IMAGE.match(still):
+        still = ""
+    year = hit.get("year")
+    if isinstance(year, bool) or not isinstance(year, int) or not 1880 <= year <= 2100:
+        year = None
+    rating = hit.get("rating")
+    if isinstance(rating, bool) or not isinstance(rating, (int, float)) or rating <= 0:
+        rating = None
+    else:
+        rating = float(rating)
+    return {"title": scrub(hit.get("title") or "", 200), "year": year, "rating": rating,
+            "genres": genres, "overview": scrub(hit.get("overview") or "", DESC_MAX + 8),
+            "cast": cast, "poster": poster, "still": still,
+            "episode": scrub(hit.get("episode") or "", 200)}
+
+
+def _desc_worth_replacing(existing, new):
+    new_raw = _WS.sub(" ", new or "").strip()
+    if not new_raw:
+        return False
+    old = _WS.sub(" ", existing or "").strip()
+    if not old or old.casefold() in _DESC_PLACEHOLDERS:
+        return True
+    return len(old) < DESC_FILL_BELOW and len(new_raw) > len(old)
+
+
+def _fit_desc(text):
+    raw = _WS.sub(" ", text or "").strip()
+    if not raw:
+        return b""
+    return short_desc(xml_escape(raw).encode("utf-8"))
+
+
+def _without_tag(inner, drop):
+    return b"".join(match.group(0).strip() for match in CHILD_RE.finditer(inner)
+                    if match.group(1).lower() != drop)
+
+
+def apply_guide_hit(inner, hit, key=""):
+    """Fill gaps only. A good title, description, or icon is left alone."""
+    info = programme_query(inner)
+    gaps = programme_gaps(info)
+    if not gaps or not hit:
+        return inner
+    hit = _scrub_hit(hit, key)
+    if not hit:
+        return inner
+    extra = []
+    body = inner
+    if "icon" in gaps:
+        image = hit["still"] or hit["poster"]
+        if image:
+            extra.append(b"<icon src=%s/>" % quoteattr(image).encode("utf-8"))
+    if "desc" in gaps and _desc_worth_replacing(info["desc"], hit["overview"]):
+        fitted = _fit_desc(hit["overview"])
+        if fitted:
+            body = _without_tag(body, b"desc")
+            extra.append(b"<desc>" + fitted + b"</desc>")
+    if "category" in gaps:
+        for name in hit["genres"]:
+            extra.append(b"<category>" + xml_escape(name).encode("utf-8") + b"</category>")
+    if "date" in gaps and isinstance(hit["year"], int):
+        raw = "%04d" % hit["year"]
+        if raw not in JUNK_DATES and DATE_OK.fullmatch(raw):
+            extra.append(b"<date>%s</date>" % raw.encode("ascii"))
+    if "subtitle" in gaps:
+        name = hit["episode"]
+        if name and name.casefold() != (info["title"] or "").casefold():
+            extra.append(b"<sub-title>" + xml_escape(name).encode("utf-8") + b"</sub-title>")
+    if "credits" in gaps and hit["cast"]:
+        actors = b"".join(b"<actor>" + xml_escape(name).encode("utf-8") + b"</actor>"
+                          for name in hit["cast"])
+        extra.append(b"<credits>" + actors + b"</credits>")
+    if "star" in gaps and hit["rating"]:
+        extra.append(b"<star-rating><value>%.1f/10</value></star-rating>" % hit["rating"])
+    if not extra:
+        return inner
+    return body + b"".join(extra)
+
+
+def _as_int(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _year_from_api(raw):
+    text = str(raw or "")
+    if len(text) < 4:
+        return None
+    try:
+        year = int(text[:4])
+    except ValueError:
+        return None
+    if year < 1880 or year > 2100:
+        return None
+    return year
+
+
+def _plain_overview(raw):
+    text = _WS.sub(" ", str(raw or "")).strip()
+    if len(text) <= DESC_MAX:
+        return text
+    cut = text.rfind(" ", 0, DESC_MAX)
+    end = DESC_MAX if cut < 40 else cut
+    return text[:end].rstrip() + "\u2026"
+
+
+def _api_cast(credits):
+    if not isinstance(credits, dict):
+        return []
+    people = credits.get("cast")
+    if not isinstance(people, list):
+        return []
+    rows = []
+    for entry in people:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            continue
+        order = _as_int(entry.get("order"))
+        rows.append((999 if order is None else order, name))
+    rows.sort(key=lambda row: row[0])
+    out = []
+    for _order, name in rows:
+        if name not in out:
+            out.append(name)
+        if len(out) == TMDB_CAST_MAX:
+            break
+    return out
+
+
+def _api_genres(raw):
+    if not isinstance(raw, list):
+        return []
+    names = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            continue
+        names.append(name)
+        if len(names) == 3:
+            break
+    return names
+
+
+def _api_rating(raw):
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        value = float(raw)
+    else:
+        try:
+            value = float(str(raw))
+        except ValueError:
+            return None
+    if value <= 0:
+        return None
+    return value
+
+
+def _tmdb_image(path, width):
+    """Small TMDB image URL only. Episode stills are w300; posters are w342
+    (w185 is the other small poster size). Never original, w780, or w1280."""
+    if width not in ("w185", "w300", "w342"):
+        return ""
+    text = str(path or "").strip()
+    if not text or text == "null" or ".." in text or "://" in text:
+        return ""
+    if not text.startswith("/"):
+        text = "/" + text
+    url = "https://image.tmdb.org/t/p/%s%s" % (width, text)
+    return url if _OK_IMAGE.match(url) else ""
+
+
+def tmdb_call(path, query, key):
+    fetch = TMDB_FETCH
+    if fetch is not None:
+        data = fetch(path, dict(query))
+        return data if isinstance(data, dict) else None
+    return tmdb_http(path, query, key)
+
+
+def tmdb_http(path, query, key):
+    """GET api.themoviedb.org. The key is a query param and is never logged."""
+    if not isinstance(path, str) or not path.startswith("/3/") or ".." in path or not key:
+        return None
+    safe = []
+    for name, value in query.items():
+        if name == "api_key" or not isinstance(name, str):
+            continue
+        safe.append((name, "" if value is None else str(value)))
+    safe.append(("api_key", key))
+    url = "https://api.themoviedb.org" + path + "?" + urllib.parse.urlencode(safe)
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": SRC_UA})
+    TMDB_GATE.acquire()
+    try:
+        try:
+            resp = TMDB_OPENER.open(req, timeout=8)
+        except urllib.error.HTTPError as err:
+            code = getattr(err, "code", "?")
+            try:
+                err.close()
+            except Exception:
+                pass
+            _tmdb_log_once("%s HTTP %s" % (path, code))
+            return None
+        except Exception as err:
+            _tmdb_log_once("%s %s" % (path, type(err).__name__))
+            return None
+        try:
+            status = resp.getcode()
+            raw = resp.read(262144)
+        finally:
+            resp.close()
+        if status != 200 or not raw:
+            _tmdb_log_once("%s HTTP %s" % (path, status))
+            return None
+        try:
+            data = json.loads(raw.decode("utf-8", "replace"))
+        except Exception:
+            _tmdb_log_once("%s bad json" % path)
+            return None
+        return data if isinstance(data, dict) else None
+    finally:
+        TMDB_GATE.release()
+
+
+def tmdb_search(query, key):
+    data = tmdb_call("/3/search/multi", {
+        "query": (query.get("search") or "")[:100],
+        "include_adult": "false",
+        "language": "en-US",
+    }, key)
+    if data is None:
+        return None
+    results = data.get("results")
+    if not isinstance(results, list):
+        return []
+    found = []
+    for raw in results:
+        if not isinstance(raw, dict):
+            continue
+        kind = raw.get("media_type")
+        if kind not in ("tv", "movie"):
+            continue
+        cid = _as_int(raw.get("id"))
+        if cid is None:
+            continue
+        if kind == "tv":
+            title = raw.get("name") or raw.get("original_name") or ""
+        else:
+            title = raw.get("title") or raw.get("original_title") or ""
+        title = str(title).strip()
+        if not title:
+            continue
+        found.append({"id": cid, "media": kind, "title": title,
+                      "year": _year_from_api(raw.get("first_air_date") or raw.get("release_date"))})
+    return found
+
+
+def tmdb_details(picked, key):
+    path = "/3/%s/%d" % ("tv" if picked["media"] == "tv" else "movie", picked["id"])
+    return tmdb_call(path, {"append_to_response": "credits", "language": "en-US"}, key)
+
+
+def tmdb_episode(picked, season, episode, key):
+    path = "/3/tv/%d/season/%d/episode/%d" % (picked["id"], season, episode)
+    return tmdb_call(path, {"append_to_response": "credits", "language": "en-US"}, key)
+
+
+class TmdbCache:
+    """24-hour disk cache of hits and confident misses. Bounded. URLs only."""
+
+    def __init__(self, path, now=None, ttl=TMDB_TTL, max_items=TMDB_CACHE_MAX):
+        self.path = path
+        self.now = now or time.time
+        self.ttl = ttl
+        self.max_items = max_items
+        self.items = {}
+        self.lock = threading.Lock()
+        self.dirty = 0
+        self.flight = {}
+        self.flight_lock = threading.Lock()
+        if path:
+            self.load()
+
+    def load(self):
+        try:
+            if os.path.getsize(self.path) > TMDB_CACHE_BYTES:
+                _tmdb_log_once("cache too large, ignoring")
+                return
+        except OSError:
+            return
+        doc = load_json(self.path, None)
+        if not isinstance(doc, dict) or doc.get("v") != 1 or not isinstance(doc.get("items"), dict):
+            return
+        now = self.now()
+        kept = {}
+        for key, slot in doc["items"].items():
+            if not isinstance(key, str) or len(key) > 300 or not isinstance(slot, dict):
+                continue
+            at = slot.get("at")
+            if not isinstance(at, (int, float)) or now - float(at) >= self.ttl:
+                continue
+            hit = slot.get("hit")
+            if hit is not None and not isinstance(hit, dict):
+                continue
+            kept[key] = {"at": float(at), "hit": None if hit is None else _scrub_hit(hit, "")}
+        self.items = kept
+        self._bound_locked()
+
+    def get(self, key):
+        with self.lock:
+            slot = self.items.get(key)
+            if slot is None:
+                return _TMDB_MISSING
+            if self.now() - slot["at"] >= self.ttl:
+                self.items.pop(key, None)
+                self.dirty += 1
+                return _TMDB_MISSING
+            return slot["hit"]
+
+    def put(self, key, hit):
+        if not key:
+            return
+        with self.lock:
+            cleaned = None if hit is None else _scrub_hit(hit, "")
+            self.items[key] = {"at": self.now(), "hit": cleaned}
+            self._bound_locked()
+            self.dirty += 1
+            if self.dirty >= 25:
+                self._save_locked()
+
+    def save(self):
+        with self.lock:
+            if self.dirty:
+                self._save_locked()
+
+    def _bound_locked(self):
+        extra = len(self.items) - self.max_items
+        if extra <= 0:
+            return
+        oldest = sorted(self.items.items(), key=lambda kv: kv[1].get("at", 0))[:extra]
+        for key, _slot in oldest:
+            self.items.pop(key, None)
+
+    def _save_locked(self):
+        if not self.path:
+            self.dirty = 0
+            return
+        try:
+            parent = os.path.dirname(self.path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            atomic_write_json(self.path, {"v": 1, "items": self.items})
+            self.dirty = 0
+        except OSError:
+            pass
+
+
+def tmdb_cache():
+    global TMDB_CACHE
+    path = os.path.join(os.environ.get("DATA_DIR") or DATA_DIR, "tmdb-cache.json")
+    with TMDB_CACHE_LOCK:
+        if TMDB_CACHE is None or TMDB_CACHE.path != path:
+            TMDB_CACHE = TmdbCache(path)
+        return TMDB_CACHE
+
+
+class TmdbClient:
+    def __init__(self, key, cache=None):
+        self.key = (key or "").strip()
+        self.cache = cache if cache is not None else tmdb_cache()
+        self.filled = 0
+        self._fail = {}
+        self._search_mem = {}
+        self._detail_mem = {}
+
+    def enrich_programmes(self, plist):
+        if not plist or len(plist) == 0 or not self.key:
+            return plist
+        items = []
+        changed = False
+        for start, stop, elem in plist.pieces():
+            new_elem = self.enrich_element(elem)
+            if new_elem != elem:
+                changed = True
+                self.filled += 1
+            items.append((start, stop, new_elem))
+        if not changed:
+            return plist
+        return Programmes(items)
+
+    def enrich_element(self, elem):
+        if not self.key:
+            return elem
+        gt = elem.find(b">")
+        end = elem.rfind(b"</programme>")
+        if gt < 0 or end < gt:
+            return elem
+        inner = elem[gt + 1:end]
+        info = programme_query(inner)
+        if not info["search"] or not programme_gaps(info):
+            return elem
+        hit = self.lookup(info)
+        if not hit:
+            return elem
+        new_inner = apply_guide_hit(inner, hit, self.key)
+        if new_inner == inner:
+            return elem
+        return elem[:gt + 1] + new_inner + elem[end:]
+
+    def lookup(self, query):
+        ckey = guide_cache_key(query)
+        if not ckey or not self.key:
+            return None
+        cached = self.cache.get(ckey)
+        if cached is not _TMDB_MISSING:
+            return cached
+        if time.time() - self._fail.get(ckey, 0) < TMDB_FAIL_TTL:
+            return None
+        with self.cache.flight_lock:
+            event = self.cache.flight.get(ckey)
+            if event is None:
+                event = threading.Event()
+                self.cache.flight[ckey] = event
+                owner = True
+            else:
+                owner = False
+        if not owner:
+            event.wait(60)
+            cached = self.cache.get(ckey)
+            return None if cached is _TMDB_MISSING else cached
+        try:
+            status, hit = self._resolve(query)
+            if status == "hit" and hit:
+                self.cache.put(ckey, _scrub_hit(hit, self.key))
+                stored = self.cache.get(ckey)
+                return None if stored is _TMDB_MISSING else stored
+            if status == "miss":
+                self.cache.put(ckey, None)
+                return None
+            self._fail[ckey] = time.time()
+            return None
+        except Exception:
+            # The message can contain the request URL. Log only the type, elsewhere.
+            self._fail[ckey] = time.time()
+            return None
+        finally:
+            with self.cache.flight_lock:
+                self.cache.flight.pop(ckey, None)
+            event.set()
+
+    def _resolve(self, query):
+        title_key = normalize_guide_title(query.get("title") or "")
+        if title_key in self._search_mem:
+            found = self._search_mem[title_key]
+        else:
+            found = tmdb_search(query, self.key)
+            self._search_mem[title_key] = found
+        if found is None:
+            return "fail", None
+        picked = pick_guide_match(query, found)
+        if picked is None:
+            return "miss", None
+        dkey = (picked["media"], picked["id"])
+        if dkey in self._detail_mem:
+            details = self._detail_mem[dkey]
+        else:
+            details = tmdb_details(picked, self.key)
+            self._detail_mem[dkey] = details if isinstance(details, dict) else None
+            details = self._detail_mem[dkey]
+        if not isinstance(details, dict):
+            return "fail", None
+        if picked["media"] == "tv":
+            title = str(details.get("name") or picked["title"])
+        else:
+            title = str(details.get("title") or picked["title"])
+        year = _year_from_api(details.get("first_air_date") or details.get("release_date")) or picked.get("year")
+        if not titles_confidently_match(query.get("search") or "", title, query.get("year"), year):
+            return "fail", None
+        overview = _plain_overview(details.get("overview"))
+        cast = _api_cast(details.get("credits"))
+        poster = _tmdb_image(details.get("poster_path"), "w342")
+        episode_name = ""
+        still = ""
+        has_episode = query.get("season") is not None and query.get("episode") is not None
+        if picked["media"] == "tv" and has_episode:
+            episode = None
+            try:
+                episode = tmdb_episode(picked, query["season"], query["episode"], self.key)
+            except Exception:
+                episode = None
+            if isinstance(episode, dict):
+                episode_name = str(episode.get("name") or "").strip()
+                episode_overview = _plain_overview(episode.get("overview"))
+                if episode_overview:
+                    overview = episode_overview
+                still = _tmdb_image(episode.get("still_path"), "w300")
+                episode_cast = _api_cast(episode.get("credits"))
+                if episode_cast:
+                    cast = episode_cast
+        return "hit", {"title": title, "year": year, "rating": _api_rating(details.get("vote_average")),
+                       "genres": _api_genres(details.get("genres")), "overview": overview, "cast": cast,
+                       "poster": poster, "still": still, "episode": episode_name}
+
+
+def tmdb_enrich_provider(provider):
+    """Fill the stored programmes, then swap the map. Safe to run off the request path."""
+    key = tmdb_key()
+    if not key:
+        return
+    try:
+        with STATE_LOCK:
+            snapshot = provider.progs
+        if not snapshot:
+            return
+        client = TmdbClient(key)
+        new_map = {}
+        changed = False
+        for ch, plist in list(snapshot.items()):
+            with STATE_LOCK:
+                if provider.progs is not snapshot:
+                    client.cache.save()
+                    return
+            updated = client.enrich_programmes(plist)
+            if updated is not plist:
+                changed = True
+            new_map[ch] = updated
+        client.cache.save()
+        if not changed:
+            return
+        with STATE_LOCK:
+            if provider.progs is not snapshot:
+                return
+            provider.progs = new_map
+            provider.version += 1
+        log("%s tmdb guide enriched %d programmes" % (provider.key, client.filled))
+    except Exception as err:
+        log("tmdb enrich %s failed: %s" % (provider.key, type(err).__name__))
+
+
+def schedule_tmdb_enrich(provider):
+    """Background enrich. /guide.xml does not wait. None when no key is set."""
+    if not tmdb_key():
+        return None
+    thread = threading.Thread(target=tmdb_enrich_provider, args=(provider,), daemon=True,
+                              name="tmdb-%s" % provider.key)
+    thread.start()
+    provider._tmdb_thread = thread
+    return thread
+
+
 def main():
     global KEY
     KEY = _load_key()
@@ -3298,7 +4277,8 @@ def main():
     load_reports()
     load_resolution()
     port = int(os.environ.get("PORT", "8080"))
-    log("mofin-freetv on :%d providers=%s legacy=%s" % (port, ",".join(p.key for p in PROVIDERS), LEGACY_PREFIX))
+    log("mofin-freetv on :%d providers=%s legacy=%s tmdb=%s" % (
+        port, ",".join(p.key for p in PROVIDERS), LEGACY_PREFIX, "on" if tmdb_key() else "off"))
     refresh_all()
     if os.environ.get("RES_PROBE", "1") != "0":   # RES_PROBE=0: no background probing (test copies)
         threading.Thread(target=resolution_loop, daemon=True, name="resolution").start()

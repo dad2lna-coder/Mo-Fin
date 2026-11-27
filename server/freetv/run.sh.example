@@ -17,6 +17,11 @@ cd "$(dirname "$0")"
 : "${ALLOWED_DOMAINS:=pluto.tv,plutotv.net,jmp2.uk}"
 : "${ENABLE_PLEX:=1}"
 
+# Optional TMDB v3 key for guide enrichment. Leave this empty.
+# James sets the real key in the server's run.sh (not this example, not
+# the APK). An empty value leaves the merged guide unchanged.
+# TMDB_API_KEY=
+
 docker rm -f pluto-proxy >/dev/null 2>&1 || true
 docker run -d \
   --name pluto-proxy \
@@ -31,6 +36,7 @@ docker run -d \
   -e ALLOWED_DOMAINS="${ALLOWED_DOMAINS}" \
   -e ENABLE_PLEX="${ENABLE_PLEX}" \
   -e DATA_DIR=/data \
+  -e TMDB_API_KEY="${TMDB_API_KEY:-}" \
   -e PUBLIC_BASE="${PUBLIC_BASE}" \
   -e TRUSTED_PEERS="${TRUSTED_PEERS}" \
   -e DIRECT_PEERS="${DIRECT_PEERS}" \
